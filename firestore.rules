@@ -1,0 +1,1514 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        (
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
+          request.auth.token.email.lower() in ['sonlyhongduc@gmail.com', 'sonlyhongduc2003@gmail.com', 'tytvtd@gmail.com', 'bmassk3@gmail.com']
+        ) ||
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', '') == 'super_admin'
+        ) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'super_admin'
+        )
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
+            ('role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin']) ||
+            ('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType == 'admin')
+          )
+        )
+      );
+    }
+
+    function isStaff() {
+      return isSignedIn() && (
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
+            ('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType in ['employee', 'admin']) ||
+            ('role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['doctor', 'nurse', 'communicator', 'staff', 'leadership', 'admin', 'super_admin'])
+          )
+        )
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNotBanned() {
+      return !isSignedIn() || isAdmin() || !(
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') == 'banned' &&
+        (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banType', 'permanent') != 'temporary' ||
+          !(
+            'bannedUntilMs' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.bannedUntilMs is number &&
+            request.time.toMillis() >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.bannedUntilMs
+          )
+        )
+      );
+    }
+
+    // Admins collection
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(adminId) && isAdmin();
+    }
+
+    function isValidUserTotp(data) {
+      return data.keys().hasAll(['enabled', 'secret', 'updatedAt']) &&
+        data.keys().hasOnly(['enabled', 'secret', 'recoveryCodes', 'issuer', 'verifiedAt', 'updatedAt']) &&
+        data.enabled is bool &&
+        data.secret is string && data.secret.size() >= 16 && data.secret.size() <= 128 &&
+        data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64 &&
+        (!('issuer' in data) || (data.issuer is string && data.issuer.size() <= 128)) &&
+        (!('verifiedAt' in data) || (data.verifiedAt is string && data.verifiedAt.size() <= 64)) &&
+        (!('recoveryCodes' in data) || (
+          data.recoveryCodes is list &&
+          data.recoveryCodes.size() <= 12 &&
+          (data.recoveryCodes.size() == 0 || (data.recoveryCodes[0] is string && data.recoveryCodes[0].size() <= 32))
+        ));
+    }
+
+    function isValidUserDevice(data, deviceId) {
+      return data.keys().hasAll(['deviceId', 'deviceName', 'platform', 'isTrusted', 'verifiedAt', 'lastActiveAt']) &&
+        data.keys().hasOnly([
+          'deviceId', 'deviceName', 'platform', 'os', 'browser', 'isTrusted',
+          'verificationMethod', 'biometricEnabled', 'verifiedAt', 'firstSeenAt', 'lastActiveAt',
+          'activeSessionId', 'isSessionActive', 'sessionStartedAt',
+          'lastHeartbeatAt', 'lastHeartbeatMs', 'forceLogoutSessionId', 'forceLogoutRequestedAt'
+        ]) &&
+        data.deviceId is string && data.deviceId == deviceId && data.deviceId.size() <= 128 &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 128 &&
+        data.platform in ['mobile', 'tablet', 'desktop'] &&
+        data.isTrusted is bool &&
+        data.verifiedAt is string && data.verifiedAt.size() >= 1 && data.verifiedAt.size() <= 64 &&
+        data.lastActiveAt is string && data.lastActiveAt.size() >= 1 && data.lastActiveAt.size() <= 64 &&
+        (!('os' in data) || (data.os is string && data.os.size() <= 64)) &&
+        (!('browser' in data) || (data.browser is string && data.browser.size() <= 64)) &&
+        (!('verificationMethod' in data) || data.verificationMethod in ['password', 'google', 'facebook', 'zalo', 'qr', 'phone', 'anonymous', 'play_games', 'game_center', 'apple', 'github', 'microsoft', 'twitter', 'yahoo', 'oidc', 'saml', 'biometric', 'sms_mfa', 'sms_otp', 'totp_2fa', 'manual']) &&
+        (!('biometricEnabled' in data) || data.biometricEnabled is bool) &&
+        (!('firstSeenAt' in data) || (data.firstSeenAt is string && data.firstSeenAt.size() <= 64)) &&
+        (!('activeSessionId' in data) || (data.activeSessionId is string && data.activeSessionId.size() <= 128)) &&
+        (!('isSessionActive' in data) || data.isSessionActive is bool) &&
+        (!('sessionStartedAt' in data) || (data.sessionStartedAt is string && data.sessionStartedAt.size() <= 64)) &&
+        (!('lastHeartbeatAt' in data) || (data.lastHeartbeatAt is string && data.lastHeartbeatAt.size() <= 64)) &&
+        (!('lastHeartbeatMs' in data) || (data.lastHeartbeatMs is number && data.lastHeartbeatMs >= 0)) &&
+        (!('forceLogoutSessionId' in data) || (data.forceLogoutSessionId is string && data.forceLogoutSessionId.size() <= 128)) &&
+        (!('forceLogoutRequestedAt' in data) || (data.forceLogoutRequestedAt is string && data.forceLogoutRequestedAt.size() <= 64));
+    }
+
+    function isValidVerifiedIdentifier(data, identifierId) {
+      return data.keys().hasAll(['id', 'type', 'ownerUid', 'locked', 'verifiedAt']) &&
+        data.keys().hasOnly(['id', 'type', 'valueMasked', 'ownerUid', 'locked', 'verifiedAt']) &&
+        data.id is string && data.id == identifierId && data.id.size() >= 3 && data.id.size() <= 128 &&
+        data.type in ['email', 'phone', 'cccd'] &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        (data.ownerUid == request.auth.uid || isAdmin()) &&
+        data.locked == true &&
+        data.verifiedAt is string && data.verifiedAt.size() >= 1 && data.verifiedAt.size() <= 64 &&
+        (!('valueMasked' in data) || (data.valueMasked is string && data.valueMasked.size() <= 128));
+    }
+
+    // Verified Identifiers Exclusive Lock Registry (owner can release only when Admin unlocks identity edit)
+    match /verifiedIdentifiers/{identifierId} {
+      allow get: if isValidId(identifierId);
+      allow list: if isAdmin();
+      allow create: if isValidId(identifierId) && isSignedIn() && isNotBanned() && isValidVerifiedIdentifier(request.resource.data, identifierId);
+      allow update: if false;
+      allow delete: if isValidId(identifierId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          isNotBanned() &&
+          resource.data.ownerUid == request.auth.uid &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('allowIdentityEditByAdmin', false) == true
+        )
+      );
+    }
+
+    function isValidReferralCode(data, codeId) {
+      return data.keys().hasAll(['code', 'active', 'targetAccountType', 'targetRole', 'createdByUid', 'createdAt', 'usedCount']) &&
+        data.keys().hasOnly([
+          'code', 'label', 'active', 'issuerTier', 'targetAccountType', 'targetRole',
+          'createdByUid', 'createdByEmail', 'createdAt', 'usedCount',
+          'lastUsedAt', 'lastUsedByUid'
+        ]) &&
+        data.code is string && data.code == codeId && data.code.size() >= 4 && data.code.size() <= 64 &&
+        data.active is bool &&
+        (!('issuerTier' in data) || data.issuerTier in ['super_admin', 'admin']) &&
+        data.targetAccountType in ['user', 'organization', 'other', 'admin', 'employee', 'citizen'] &&
+        data.targetRole in ['user', 'organization', 'other', 'admin', 'staff', 'doctor', 'nurse', 'communicator', 'leadership', 'citizen'] &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
+        data.usedCount is int && data.usedCount >= 0 &&
+        (!('label' in data) || (data.label is string && data.label.size() <= 128)) &&
+        (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 256)) &&
+        (!('lastUsedAt' in data) || (data.lastUsedAt is string && data.lastUsedAt.size() <= 64)) &&
+        (!('lastUsedByUid' in data) || (data.lastUsedByUid is string && data.lastUsedByUid.size() <= 128));
+    }
+
+    // Two-tier Referral Codes (Super Admin tier & Admin tier)
+    match /referralCodes/{codeId} {
+      allow get: if isValidId(codeId);
+      allow list: if isAdmin();
+      allow create: if isValidId(codeId) && isValidReferralCode(request.resource.data, codeId) && (
+        isSuperAdmin() ||
+        (
+          isAdmin() &&
+          request.resource.data.get('issuerTier', 'admin') == 'admin' &&
+          request.resource.data.targetRole in ['user', 'organization', 'other', 'employee'] &&
+          request.resource.data.createdByUid == request.auth.uid
+        )
+      );
+      allow delete: if isValidId(codeId) && (
+        isSuperAdmin() ||
+        (
+          isAdmin() &&
+          resource.data.get('issuerTier', 'admin') == 'admin' &&
+          resource.data.targetRole in ['user', 'organization', 'other', 'employee']
+        )
+      );
+      allow update: if isValidId(codeId) &&
+        isValidReferralCode(request.resource.data, codeId) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.createdByUid == resource.data.createdByUid && (
+          isSuperAdmin() ||
+          (
+            isAdmin() &&
+            resource.data.get('issuerTier', 'admin') == 'admin' &&
+            resource.data.targetRole in ['user', 'organization', 'other', 'employee'] &&
+            request.resource.data.get('issuerTier', 'admin') == 'admin' &&
+            request.resource.data.targetRole in ['user', 'organization', 'other', 'employee']
+          ) ||
+          (
+            isSignedIn() &&
+            resource.data.active == true &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedCount', 'lastUsedAt', 'lastUsedByUid']) &&
+            request.resource.data.usedCount is int &&
+            request.resource.data.usedCount == resource.data.get('usedCount', 0) + 1 &&
+            request.resource.data.lastUsedByUid == request.auth.uid
+          )
+        );
+    }
+
+    // Personal Referral Links (public lookup by exact code without exposing user PII)
+    match /userReferralLinks/{codeId} {
+      allow get: if isValidId(codeId);
+      allow list: if isAdmin();
+      allow create: if isValidId(codeId) && isSignedIn() && isNotBanned() &&
+        request.resource.data.keys().hasAll(['code', 'ownerUid', 'ownerName', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['code', 'ownerUid', 'ownerName', 'createdAt']) &&
+        request.resource.data.code == codeId &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerName is string && request.resource.data.ownerName.size() >= 1 && request.resource.data.ownerName.size() <= 128 &&
+        request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64;
+      allow update: if isValidId(codeId) && isAdmin();
+      allow delete: if isValidId(codeId) && (isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid));
+    }
+
+    function isValidReferralTracking(data, referredUid) {
+      return data.keys().hasAll(['referredUid', 'referredName', 'referrerUid', 'referralCode', 'stepsCompleted', 'qualifiedForReward', 'rewarded', 'expAwarded', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'referredUid', 'referredName', 'referredEmailMasked', 'referrerUid', 'referralCode',
+          'stepsCompleted', 'qualifiedForReward', 'rewarded', 'expAwarded',
+          'createdAt', 'updatedAt', 'rewardedAt'
+        ]) &&
+        data.referredUid == referredUid &&
+        data.referredName is string && data.referredName.size() >= 1 && data.referredName.size() <= 128 &&
+        (!('referredEmailMasked' in data) || (data.referredEmailMasked is string && data.referredEmailMasked.size() <= 256)) &&
+        data.referrerUid is string && data.referrerUid.size() >= 1 && data.referrerUid.size() <= 128 && data.referrerUid != referredUid &&
+        data.referralCode is string && isValidId(data.referralCode) &&
+        data.stepsCompleted is map &&
+        data.stepsCompleted.keys().hasOnly(['email', 'phone', 'password']) &&
+        data.stepsCompleted.get('email', false) is bool &&
+        data.stepsCompleted.get('phone', false) is bool &&
+        data.stepsCompleted.get('password', false) is bool &&
+        data.qualifiedForReward is bool &&
+        (
+          data.qualifiedForReward == false ||
+          (
+            data.stepsCompleted.get('email', false) == true &&
+            data.stepsCompleted.get('phone', false) == true &&
+            data.stepsCompleted.get('password', false) == true
+          )
+        ) &&
+        data.rewarded is bool &&
+        data.expAwarded is int &&
+        data.expAwarded in [0, 1000] &&
+        (data.rewarded == false || (data.qualifiedForReward == true && data.expAwarded == 1000)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('rewardedAt' in data) || (data.rewardedAt is string && data.rewardedAt.size() <= 64));
+    }
+
+    // Referral Verification & +1000 EXP Reward Tracking
+    match /referralTracking/{referredUid} {
+      allow get: if isValidId(referredUid) && (
+        isAdmin() ||
+        isOwner(referredUid) ||
+        (isSignedIn() && resource.data.referrerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() &&
+        (resource.data.referrerUid == request.auth.uid || resource.data.referredUid == request.auth.uid)
+      );
+      allow create: if isValidId(referredUid) && (
+        isAdmin() ||
+        (
+          isOwner(referredUid) &&
+          isNotBanned() &&
+          isValidReferralTracking(request.resource.data, referredUid) &&
+          request.resource.data.rewarded == false &&
+          request.resource.data.expAwarded == 0 &&
+          exists(/databases/$(database)/documents/userReferralLinks/$(request.resource.data.referralCode)) &&
+          get(/databases/$(database)/documents/userReferralLinks/$(request.resource.data.referralCode)).data.ownerUid == request.resource.data.referrerUid
+        )
+      );
+      allow update: if isValidId(referredUid) && isValidReferralTracking(request.resource.data, referredUid) && (
+        isAdmin() ||
+        (
+          isNotBanned() &&
+          request.resource.data.referredUid == resource.data.referredUid &&
+          request.resource.data.referrerUid == resource.data.referrerUid &&
+          request.resource.data.referralCode == resource.data.referralCode &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (
+            (
+              isOwner(referredUid) &&
+              resource.data.rewarded == false &&
+              request.resource.data.rewarded == false &&
+              request.resource.data.expAwarded == 0
+            ) ||
+            (
+              (isOwner(referredUid) || (isSignedIn() && resource.data.referrerUid == request.auth.uid)) &&
+              resource.data.rewarded == false &&
+              request.resource.data.qualifiedForReward == true &&
+              request.resource.data.rewarded == true &&
+              request.resource.data.expAwarded == 1000 &&
+              getAfter(/databases/$(database)/documents/users/$(resource.data.referrerUid)).data.get('lastRewardClaimRefUid', '') == referredUid &&
+              getAfter(/databases/$(database)/documents/users/$(resource.data.referrerUid)).data.get('expBalance', 0) == get(/databases/$(database)/documents/users/$(resource.data.referrerUid)).data.get('expBalance', 0) + 1000
+            )
+          )
+        )
+      );
+      allow delete: if isValidId(referredUid) && isAdmin();
+    }
+
+    // Users collection
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          request.resource.data.uid == userId &&
+          request.resource.data.get('expBalance', 0) == 0 &&
+          request.resource.data.get('totalExpEarned', 0) == 0 &&
+          !('lastRewardClaimRefUid' in request.resource.data) &&
+          !('lastStoreOrderId' in request.resource.data) &&
+          !('banType' in request.resource.data) &&
+          !('bannedUntil' in request.resource.data) &&
+          !('bannedUntilMs' in request.resource.data) &&
+          !('banReason' in request.resource.data) &&
+          !('bannedAt' in request.resource.data) &&
+          !('bannedByUid' in request.resource.data) &&
+          !('bannedByName' in request.resource.data) &&
+          (
+            !('referredByUid' in request.resource.data) ||
+            (
+              request.resource.data.referredByUid is string &&
+              request.resource.data.referredByUid != userId &&
+              'referredByCode' in request.resource.data &&
+              isValidId(request.resource.data.referredByCode) &&
+              exists(/databases/$(database)/documents/userReferralLinks/$(request.resource.data.referredByCode)) &&
+              get(/databases/$(database)/documents/userReferralLinks/$(request.resource.data.referredByCode)).data.ownerUid == request.resource.data.referredByUid
+            )
+          ) &&
+          request.resource.data.get('isVip', false) == false &&
+          !('vipTier' in request.resource.data) &&
+          !('vipPackageName' in request.resource.data) &&
+          !('vipActivatedAt' in request.resource.data) &&
+          !('vipExpiresAt' in request.resource.data) &&
+          !('vipOrderCode' in request.resource.data) &&
+          (
+            (
+              request.resource.data.role in ['user', 'organization', 'other', 'citizen'] &&
+              request.resource.data.accountType == request.resource.data.role &&
+              request.resource.data.status == 'active'
+            ) ||
+            (
+              'referralCodeUsed' in request.resource.data &&
+              isValidId(request.resource.data.referralCodeUsed) &&
+              exists(/databases/$(database)/documents/referralCodes/$(request.resource.data.referralCodeUsed)) &&
+              get(/databases/$(database)/documents/referralCodes/$(request.resource.data.referralCodeUsed)).data.active == true &&
+              request.resource.data.role == get(/databases/$(database)/documents/referralCodes/$(request.resource.data.referralCodeUsed)).data.targetRole &&
+              request.resource.data.accountType == get(/databases/$(database)/documents/referralCodes/$(request.resource.data.referralCodeUsed)).data.targetAccountType &&
+              request.resource.data.status == 'active'
+            )
+          )
+        )
+      );
+      allow update: if isValidId(userId) && (
+        isAdmin() ||
+        // Atomic +1000 EXP claim from a qualified referralTracking record (triggerable by referrer or referred user upon completing step 3)
+        (
+          isSignedIn() &&
+          isNotBanned() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expBalance', 'totalExpEarned', 'lastRewardClaimRefUid', 'updatedAt']) &&
+          'lastRewardClaimRefUid' in request.resource.data &&
+          isValidId(request.resource.data.lastRewardClaimRefUid) &&
+          request.resource.data.get('expBalance', 0) is int &&
+          request.resource.data.get('totalExpEarned', 0) is int &&
+          request.resource.data.get('expBalance', 0) == resource.data.get('expBalance', 0) + 1000 &&
+          request.resource.data.get('totalExpEarned', 0) == resource.data.get('totalExpEarned', 0) + 1000 &&
+          exists(/databases/$(database)/documents/referralTracking/$(request.resource.data.lastRewardClaimRefUid)) &&
+          get(/databases/$(database)/documents/referralTracking/$(request.resource.data.lastRewardClaimRefUid)).data.referrerUid == userId &&
+          get(/databases/$(database)/documents/referralTracking/$(request.resource.data.lastRewardClaimRefUid)).data.qualifiedForReward == true &&
+          get(/databases/$(database)/documents/referralTracking/$(request.resource.data.lastRewardClaimRefUid)).data.rewarded == false &&
+          getAfter(/databases/$(database)/documents/referralTracking/$(request.resource.data.lastRewardClaimRefUid)).data.rewarded == true &&
+          getAfter(/databases/$(database)/documents/referralTracking/$(request.resource.data.lastRewardClaimRefUid)).data.expAwarded == 1000
+        ) ||
+        // Atomic EXP deduction when redeeming a Store item
+        (
+          isOwner(userId) &&
+          isNotBanned() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expBalance', 'lastStoreOrderId', 'updatedAt']) &&
+          'lastStoreOrderId' in request.resource.data &&
+          isValidId(request.resource.data.lastStoreOrderId) &&
+          request.resource.data.get('expBalance', 0) is int &&
+          request.resource.data.get('expBalance', 0) >= 0 &&
+          !exists(/databases/$(database)/documents/storeOrders/$(request.resource.data.lastStoreOrderId)) &&
+          existsAfter(/databases/$(database)/documents/storeOrders/$(request.resource.data.lastStoreOrderId)) &&
+          getAfter(/databases/$(database)/documents/storeOrders/$(request.resource.data.lastStoreOrderId)).data.buyerUid == userId &&
+          getAfter(/databases/$(database)/documents/storeOrders/$(request.resource.data.lastStoreOrderId)).data.expCost is int &&
+          getAfter(/databases/$(database)/documents/storeOrders/$(request.resource.data.lastStoreOrderId)).data.expCost > 0 &&
+          request.resource.data.get('expBalance', 0) == resource.data.get('expBalance', 0) - getAfter(/databases/$(database)/documents/storeOrders/$(request.resource.data.lastStoreOrderId)).data.expCost
+        ) ||
+        // Verified owner claim of an Admin-staged LegacyUserSnapshot after cross-Firebase migration
+        (
+          isOwner(userId) &&
+          isNotBanned() &&
+          request.resource.data.uid == userId &&
+          'email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
+          'migrationSnapshotId' in request.resource.data &&
+          isValidId(request.resource.data.migrationSnapshotId) &&
+          exists(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)) &&
+          get(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.claimStatus == 'pending' &&
+          get(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.email.lower() == request.auth.token.email.lower() &&
+          getAfter(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.claimStatus == 'confirmed' &&
+          getAfter(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.confirmedByUid == userId &&
+          request.resource.data.migrationStatus == 'confirmed' &&
+          request.resource.data.role == get(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.role &&
+          request.resource.data.accountType == get(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.accountType &&
+          request.resource.data.get('expBalance', 0) is int &&
+          request.resource.data.get('totalExpEarned', 0) is int &&
+          request.resource.data.get('expBalance', 0) == resource.data.get('expBalance', 0) + get(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.get('expBalance', 0) &&
+          request.resource.data.get('totalExpEarned', 0) == resource.data.get('totalExpEarned', 0) + get(/databases/$(database)/documents/legacyUserSnapshots/$(request.resource.data.migrationSnapshotId)).data.get('totalExpEarned', 0) &&
+          request.resource.data.get('status', 'active') == resource.data.get('status', 'active') &&
+          request.resource.data.get('banType', '') == resource.data.get('banType', '') &&
+          request.resource.data.get('bannedUntil', '') == resource.data.get('bannedUntil', '') &&
+          request.resource.data.get('bannedUntilMs', 0) == resource.data.get('bannedUntilMs', 0) &&
+          request.resource.data.get('banReason', '') == resource.data.get('banReason', '') &&
+          request.resource.data.get('bannedAt', '') == resource.data.get('bannedAt', '') &&
+          request.resource.data.get('bannedByUid', '') == resource.data.get('bannedByUid', '') &&
+          request.resource.data.get('bannedByName', '') == resource.data.get('bannedByName', '')
+        ) ||
+        // Normal owner profile edits (cannot mutate EXP balances or previously locked referrer)
+        (isOwner(userId) && isNotBanned() && request.resource.data.uid == userId &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.accountType == resource.data.accountType &&
+          request.resource.data.get('expBalance', 0) == resource.data.get('expBalance', 0) &&
+          request.resource.data.get('totalExpEarned', 0) == resource.data.get('totalExpEarned', 0) &&
+          request.resource.data.get('lastRewardClaimRefUid', '') == resource.data.get('lastRewardClaimRefUid', '') &&
+          request.resource.data.get('lastStoreOrderId', '') == resource.data.get('lastStoreOrderId', '') &&
+          (
+            request.resource.data.get('referredByUid', '') == resource.data.get('referredByUid', '') ||
+            (
+              resource.data.get('referredByUid', '') == '' &&
+              request.resource.data.get('referredByUid', '') != userId &&
+              isValidId(request.resource.data.get('referredByCode', '')) &&
+              exists(/databases/$(database)/documents/userReferralLinks/$(request.resource.data.get('referredByCode', ''))) &&
+              get(/databases/$(database)/documents/userReferralLinks/$(request.resource.data.get('referredByCode', ''))).data.ownerUid == request.resource.data.get('referredByUid', '')
+            )
+          ) &&
+          request.resource.data.get('status', 'active') == resource.data.get('status', 'active') &&
+          request.resource.data.get('banType', '') == resource.data.get('banType', '') &&
+          request.resource.data.get('bannedUntil', '') == resource.data.get('bannedUntil', '') &&
+          request.resource.data.get('bannedUntilMs', 0) == resource.data.get('bannedUntilMs', 0) &&
+          request.resource.data.get('banReason', '') == resource.data.get('banReason', '') &&
+          request.resource.data.get('bannedAt', '') == resource.data.get('bannedAt', '') &&
+          request.resource.data.get('bannedByUid', '') == resource.data.get('bannedByUid', '') &&
+          request.resource.data.get('bannedByName', '') == resource.data.get('bannedByName', '') &&
+          request.resource.data.get('allowIdentityEditByAdmin', false) == resource.data.get('allowIdentityEditByAdmin', false) &&
+          request.resource.data.get('isVip', false) == resource.data.get('isVip', false) &&
+          request.resource.data.get('vipTier', '') == resource.data.get('vipTier', '') &&
+          request.resource.data.get('vipPackageName', '') == resource.data.get('vipPackageName', '') &&
+          request.resource.data.get('vipActivatedAt', '') == resource.data.get('vipActivatedAt', '') &&
+          request.resource.data.get('vipExpiresAt', '') == resource.data.get('vipExpiresAt', '') &&
+          request.resource.data.get('vipOrderCode', '') == resource.data.get('vipOrderCode', '') &&
+          (
+            resource.data.get('emailVerified', false) != true ||
+            (
+              request.resource.data.get('emailVerified', false) == true &&
+              request.resource.data.get('email', '') == resource.data.get('email', '')
+            )
+          ) &&
+          (
+            resource.data.get('allowIdentityEditByAdmin', false) == true ||
+            (
+              (
+                resource.data.get('phoneVerified', false) != true ||
+                (
+                  request.resource.data.get('phoneVerified', false) == true &&
+                  request.resource.data.get('verifiedPhone', '') == resource.data.get('verifiedPhone', '') &&
+                  request.resource.data.get('phoneNumber', '') == resource.data.get('phoneNumber', '')
+                )
+              ) &&
+              (
+                (
+                  resource.data.get('citizenIdVerified', false) != true &&
+                  resource.data.get('identityVerifiedFromDatabase', false) != true
+                ) ||
+                (
+                  request.resource.data.get('citizenIdVerified', false) == resource.data.get('citizenIdVerified', false) &&
+                  request.resource.data.get('identityVerifiedFromDatabase', false) == resource.data.get('identityVerifiedFromDatabase', false) &&
+                  request.resource.data.get('citizenId', '') == resource.data.get('citizenId', '') &&
+                  request.resource.data.get('displayName', '') == resource.data.get('displayName', '') &&
+                  request.resource.data.get('dob', '') == resource.data.get('dob', '') &&
+                  request.resource.data.get('gender', '') == resource.data.get('gender', '') &&
+                  request.resource.data.get('ethnicity', '') == resource.data.get('ethnicity', '') &&
+                  request.resource.data.get('provinceCode', '') == resource.data.get('provinceCode', '') &&
+                  request.resource.data.get('provinceName', '') == resource.data.get('provinceName', '') &&
+                  request.resource.data.get('wardCode', '') == resource.data.get('wardCode', '') &&
+                  request.resource.data.get('wardName', '') == resource.data.get('wardName', '') &&
+                  request.resource.data.get('address', '') == resource.data.get('address', '') &&
+                  request.resource.data.get('department', '') == resource.data.get('department', '') &&
+                  request.resource.data.get('position', '') == resource.data.get('position', '')
+                )
+              )
+            )
+          ))
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Strictly isolated 2FA TOTP secrets (owner-only read/write; admin can delete for emergency lockout recovery)
+      match /security/{docId} {
+        allow get: if isValidId(userId) && docId == 'totp' && isOwner(userId);
+        allow list: if false;
+        allow create, update: if isValidId(userId) && docId == 'totp' && isOwner(userId) && isNotBanned() && isValidUserTotp(request.resource.data);
+        allow delete: if isValidId(userId) && docId == 'totp' && ((isOwner(userId) && isNotBanned()) || isAdmin());
+      }
+
+      // Verified login devices managed by owner or restored by admin
+      match /devices/{deviceId} {
+        allow get: if isValidId(userId) && isValidId(deviceId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) && isValidId(deviceId) && ((isOwner(userId) && isNotBanned()) || isAdmin()) && isValidUserDevice(request.resource.data, deviceId);
+        allow delete: if isValidId(userId) && isValidId(deviceId) && ((isOwner(userId) && isNotBanned()) || isAdmin());
+      }
+    }
+
+    // Semi-automatic Personnel Attendance Records (co_quan, truc, ra_truc, nghi)
+    function isValidAttendanceRecord(data, recordId) {
+      return data.keys().hasAll(['id', 'date', 'staffId', 'staffName', 'status', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'date', 'staffId', 'staffName', 'department', 'position',
+          'status', 'note', 'updatedByUid', 'updatedByName', 'updatedAt'
+        ]) &&
+        data.id == recordId &&
+        data.date is string && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.staffId is string && data.staffId.size() >= 1 && data.staffId.size() <= 128 &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 128 &&
+        data.status in ['co_quan', 'truc', 'ra_truc', 'nghi'] &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 128)) &&
+        (!('position' in data) || (data.position is string && data.position.size() <= 128)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 512)) &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 128));
+    }
+
+    match /attendanceRecords/{recordId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(recordId) && isStaff() && isNotBanned() &&
+        isValidAttendanceRecord(request.resource.data, recordId);
+      allow delete: if isValidId(recordId) && isStaff() && isNotBanned();
+    }
+
+    // EXP Storefront Items & Orders
+    function isValidStoreItem(data, itemId) {
+      return data.keys().hasAll(['id', 'name', 'description', 'priceExp', 'stock', 'category', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'description', 'priceExp', 'stock', 'category',
+          'imageUrl', 'isActive', 'redeemCount', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == itemId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 256 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.priceExp is int && data.priceExp > 0 &&
+        data.stock is int && data.stock >= 0 &&
+        data.category in ['qua_tang', 'dich_vu_y_te', 'voucher', 'vat_tu', 'khac'] &&
+        data.isActive is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2000)) &&
+        (!('redeemCount' in data) || (data.redeemCount is int && data.redeemCount >= 0)) &&
+        (!('createdByUid' in data) || (data.createdByUid is string && data.createdByUid.size() <= 128));
+    }
+
+    function isValidStoreOrder(data, orderId) {
+      return data.keys().hasAll(['id', 'itemId', 'itemName', 'buyerUid', 'buyerName', 'expCost', 'quantity', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'itemId', 'itemName', 'itemImageUrl', 'buyerUid', 'buyerName',
+          'buyerEmail', 'buyerPhone', 'expCost', 'quantity', 'status',
+          'note', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == orderId &&
+        data.itemId is string && isValidId(data.itemId) &&
+        data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 256 &&
+        data.buyerUid is string && data.buyerUid.size() >= 1 && data.buyerUid.size() <= 128 &&
+        data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 128 &&
+        data.expCost is int && data.expCost > 0 &&
+        data.quantity is int && data.quantity >= 1 &&
+        data.status in ['pending', 'approved', 'delivered', 'cancelled'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('itemImageUrl' in data) || (data.itemImageUrl is string && data.itemImageUrl.size() <= 2000)) &&
+        (!('buyerEmail' in data) || (data.buyerEmail is string && data.buyerEmail.size() <= 256)) &&
+        (!('buyerPhone' in data) || (data.buyerPhone is string && data.buyerPhone.size() <= 32)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 1000)) &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 1000));
+    }
+
+    match /storeItems/{itemId} {
+      allow get, list: if true;
+      allow create: if isValidId(itemId) && isAdmin() && isValidStoreItem(request.resource.data, itemId);
+      allow delete: if isValidId(itemId) && isAdmin();
+      allow update: if isValidId(itemId) && isValidStoreItem(request.resource.data, itemId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          isNotBanned() &&
+          resource.data.isActive == true &&
+          resource.data.stock >= 1 &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'redeemCount', 'updatedAt']) &&
+          request.resource.data.stock == resource.data.stock - 1 &&
+          request.resource.data.get('redeemCount', 0) == resource.data.get('redeemCount', 0) + 1
+        )
+      );
+    }
+
+    match /storeOrders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (isSignedIn() && resource.data.buyerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && resource.data.buyerUid == request.auth.uid
+      );
+      allow create: if isValidId(orderId) && isValidStoreOrder(request.resource.data, orderId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          isNotBanned() &&
+          request.resource.data.buyerUid == request.auth.uid &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.quantity == 1 &&
+          exists(/databases/$(database)/documents/storeItems/$(request.resource.data.itemId)) &&
+          get(/databases/$(database)/documents/storeItems/$(request.resource.data.itemId)).data.isActive == true &&
+          get(/databases/$(database)/documents/storeItems/$(request.resource.data.itemId)).data.stock >= 1 &&
+          request.resource.data.expCost == get(/databases/$(database)/documents/storeItems/$(request.resource.data.itemId)).data.priceExp &&
+          getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('lastStoreOrderId', '') == orderId &&
+          getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('expBalance', 0) == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('expBalance', 0) - request.resource.data.expCost
+        )
+      );
+      allow update: if isValidId(orderId) && isAdmin() && isValidStoreOrder(request.resource.data, orderId) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Posts (News, health communication)
+    match /posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if true;
+      allow create, delete: if isValidId(postId) && isStaff();
+      allow update: if isValidId(postId) && (
+        isStaff() || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views']) &&
+          request.resource.data.views is int &&
+          request.resource.data.views == resource.data.get('views', 0) + 1
+        )
+      );
+    }
+
+    // Announcements
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId);
+      allow list: if true;
+      allow create, delete: if isValidId(announcementId) && isStaff();
+      allow update: if isValidId(announcementId) && (
+        isStaff() || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByDeviceIds', 'viewCount']) &&
+          request.resource.data.get('viewCount', 0) is int &&
+          request.resource.data.get('viewCount', 0) >= resource.data.get('viewCount', 0) &&
+          request.resource.data.get('viewCount', 0) <= resource.data.get('viewCount', 0) + 1
+        )
+      );
+    }
+
+    // Services Catalog
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(serviceId) && isStaff();
+    }
+
+    // Appointments (Citizen bookings)
+    match /appointments/{appointmentId} {
+      allow get: if isValidId(appointmentId);
+      allow list: if isStaff() || (isSignedIn() && resource.data.userUid == request.auth.uid);
+      allow create: if isValidId(appointmentId) && isNotBanned() && (
+        isAdmin() || (
+          request.resource.data.fullName is string &&
+          request.resource.data.phone is string &&
+          request.resource.data.serviceName is string
+        )
+      );
+      allow update: if isValidId(appointmentId) && isNotBanned() && (
+        isStaff() ||
+        (isSignedIn() && resource.data.userUid == request.auth.uid)
+      );
+      allow delete: if isValidId(appointmentId) && isAdmin();
+    }
+
+    function isValidFeedbackAttachment(att) {
+      return att is map &&
+        att.keys().hasAll(['id', 'name', 'path', 'size', 'downloadUrl', 'kind', 'uploadedAt']) &&
+        att.keys().hasOnly(['id', 'name', 'path', 'sha', 'size', 'mimeType', 'kind', 'downloadUrl', 'htmlUrl', 'uploadedAt']) &&
+        att.id is string && att.id.size() >= 1 && att.id.size() <= 512 &&
+        att.name is string && att.name.size() >= 1 && att.name.size() <= 256 &&
+        att.path is string && att.path.size() >= 1 && att.path.size() <= 512 &&
+        att.size is int && att.size > 0 && att.size <= 20971520 &&
+        att.downloadUrl is string && att.downloadUrl.size() >= 8 && att.downloadUrl.size() <= 1024 &&
+        att.kind in ['image', 'video', 'audio', 'document', 'other'] &&
+        att.uploadedAt is string && att.uploadedAt.size() <= 64 &&
+        (!('sha' in att) || (att.sha is string && att.sha.size() <= 128)) &&
+        (!('mimeType' in att) || (att.mimeType is string && att.mimeType.size() <= 128)) &&
+        (!('htmlUrl' in att) || (att.htmlUrl is string && att.htmlUrl.size() <= 1024));
+    }
+
+    function isValidFeedbackAttachmentsList(list) {
+      return list is list &&
+        list.size() <= 5 &&
+        (list.size() < 1 || isValidFeedbackAttachment(list[0])) &&
+        (list.size() < 2 || isValidFeedbackAttachment(list[1])) &&
+        (list.size() < 3 || isValidFeedbackAttachment(list[2])) &&
+        (list.size() < 4 || isValidFeedbackAttachment(list[3])) &&
+        (list.size() < 5 || isValidFeedbackAttachment(list[4]));
+    }
+
+    function isValidFeedbackCreate(data) {
+      return data.keys().hasAll(['ticketCode', 'category', 'content', 'status']) &&
+        data.keys().hasOnly([
+          'ticketCode', 'fullName', 'email', 'phone', 'category', 'content',
+          'isAnonymous', 'status', 'response', 'assignedDepartment',
+          'attachments', 'githubBackupUrl',
+          'uid', 'deviceId', 'createdAt', 'updatedAt', 'withdrawnAt'
+        ]) &&
+        data.ticketCode is string && data.ticketCode.size() >= 3 && data.ticketCode.size() <= 64 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+        data.status == 'new' &&
+        (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 128)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 256)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('isAnonymous' in data) || data.isAnonymous is bool) &&
+        (!('response' in data) || (data.response is string && data.response.size() <= 4000)) &&
+        (!('assignedDepartment' in data) || (data.assignedDepartment is string && data.assignedDepartment.size() <= 128)) &&
+        (!('attachments' in data) || isValidFeedbackAttachmentsList(data.attachments)) &&
+        (!('githubBackupUrl' in data) || (data.githubBackupUrl is string && data.githubBackupUrl.size() <= 1024)) &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('withdrawnAt' in data) || (data.withdrawnAt is string && data.withdrawnAt.size() <= 64));
+    }
+
+    // Feedback & Petitions
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && (
+        isStaff() ||
+        (
+          isSignedIn() &&
+          ('uid' in resource.data) &&
+          resource.data.uid is string &&
+          resource.data.uid.size() > 0 &&
+          resource.data.uid == request.auth.uid
+        )
+      );
+      allow list: if isStaff() || (
+        isSignedIn() &&
+        ('uid' in resource.data) &&
+        resource.data.uid is string &&
+        resource.data.uid.size() > 0 &&
+        resource.data.uid == request.auth.uid
+      );
+      allow create: if isValidId(feedbackId) && isNotBanned() && (
+        isAdmin() || (
+          isValidFeedbackCreate(request.resource.data) &&
+          (!('uid' in request.resource.data) || request.resource.data.uid == '' || (isSignedIn() && request.resource.data.uid == request.auth.uid))
+        )
+      );
+      allow update: if isValidId(feedbackId) && isNotBanned() && (
+        isStaff() || (
+          isSignedIn() &&
+          ('uid' in resource.data) &&
+          resource.data.uid is string &&
+          resource.data.uid.size() > 0 &&
+          resource.data.uid == request.auth.uid &&
+          resource.data.status in ['new', 'processing', 'forwarded'] &&
+          request.resource.data.status == 'withdrawn' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'withdrawnAt', 'updatedAt']) &&
+          request.resource.data.withdrawnAt is string &&
+          request.resource.data.withdrawnAt.size() <= 64 &&
+          request.resource.data.updatedAt is string &&
+          request.resource.data.updatedAt.size() <= 64
+        )
+      );
+      allow delete: if isValidId(feedbackId) && isAdmin();
+    }
+
+    // Tasks (Internal workspace)
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && isStaff();
+      allow list: if isStaff();
+      allow create, update, delete: if isValidId(taskId) && isStaff();
+    }
+
+    // Work Schedules & Duty Roster
+    match /workSchedules/{scheduleId} {
+      allow get, list: if true;
+      allow create, update, delete: if isValidId(scheduleId) && isStaff();
+    }
+
+    // Business Trips (Lịch công tác)
+    match /businessTrips/{tripId} {
+      allow get, list: if true;
+      allow create, update, delete: if isValidId(tripId) && isStaff();
+    }
+
+    // Documents
+    match /documents/{documentId} {
+      allow get: if isValidId(documentId) && (
+        isStaff() ||
+        !('visibility' in resource.data) ||
+        resource.data.visibility != 'private'
+      );
+      allow list: if true;
+      allow create, update, delete: if isValidId(documentId) && isStaff();
+    }
+
+    // Audit Logs
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isSignedIn() && isNotBanned();
+      allow update, delete: if false; // Immutable audit log
+    }
+
+    // Backups & Chunked Large Backup Subcollection
+    match /backups/{backupId} {
+      allow get: if isValidId(backupId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(backupId) && isAdmin();
+      allow update, delete: if isValidId(backupId) && isAdmin();
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(backupId) && isValidId(chunkId) && isAdmin();
+        allow list: if isValidId(backupId) && isAdmin();
+        allow create, update: if isValidId(backupId) && isValidId(chunkId) && isAdmin() &&
+          request.resource.data.keys().hasAll(['chunkIndex', 'totalChunks', 'data']) &&
+          request.resource.data.chunkIndex is int &&
+          request.resource.data.chunkIndex >= 0 &&
+          request.resource.data.totalChunks is int &&
+          request.resource.data.totalChunks >= 1 &&
+          request.resource.data.data is string &&
+          request.resource.data.data.size() <= 900000;
+        allow delete: if isValidId(backupId) && isValidId(chunkId) && isAdmin();
+      }
+    }
+
+    // Targeted Notifications
+    match /targetedNotifications/{notificationId} {
+      allow get: if isValidId(notificationId);
+      allow list: if true;
+      allow create, delete: if isValidId(notificationId) && isStaff();
+      allow update: if isValidId(notificationId) && (
+        isStaff() || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByUids', 'readByDeviceIds', 'viewCount']) &&
+          request.resource.data.get('viewCount', 0) is int &&
+          request.resource.data.get('viewCount', 0) >= resource.data.get('viewCount', 0) &&
+          request.resource.data.get('viewCount', 0) <= resource.data.get('viewCount', 0) + 1
+        )
+      );
+    }
+
+    // System Settings & Info
+    match /systemSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Site Visitor Statistics (day / month / year / total)
+    match /siteStats/{statId} {
+      allow get: if isValidId(statId);
+      allow list: if true;
+      allow create, update: if statId == 'summary' &&
+        request.resource.data.keys().hasAll(['dayKey', 'dayCount', 'monthKey', 'monthCount', 'yearKey', 'yearCount', 'total']) &&
+        request.resource.data.dayKey is string && request.resource.data.dayKey.size() == 10 &&
+        request.resource.data.monthKey is string && request.resource.data.monthKey.size() == 7 &&
+        request.resource.data.yearKey is string && request.resource.data.yearKey.size() == 4 &&
+        request.resource.data.dayCount is int && request.resource.data.dayCount >= 0 &&
+        request.resource.data.monthCount is int && request.resource.data.monthCount >= 0 &&
+        request.resource.data.yearCount is int && request.resource.data.yearCount >= 0 &&
+        request.resource.data.total is int && request.resource.data.total >= 0;
+      allow delete: if isAdmin();
+    }
+
+    // Real-time Online Presence Sessions
+    match /onlinePresence/{sessionId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(sessionId) &&
+        request.resource.data.sessionId == sessionId &&
+        request.resource.data.lastSeenMs is number;
+      allow delete: if isValidId(sessionId);
+    }
+
+    // Device Web Push Subscriptions
+    match /pushSubscriptions/{deviceId} {
+      allow get: if isValidId(deviceId);
+      allow list: if isStaff();
+      allow create, update: if isValidId(deviceId) &&
+        request.resource.data.deviceId == deviceId &&
+        request.resource.data.endpoint is string &&
+        request.resource.data.endpoint.size() > 10 &&
+        request.resource.data.endpoint.size() <= 2048;
+      allow delete: if isValidId(deviceId);
+    }
+
+    function isValidNearbyFacilityEditPayload(editData) {
+      return editData is map &&
+        editData.keys().hasAll([
+          'name', 'facilityType', 'level', 'address', 'ward', 'lat', 'lng',
+          'phone', 'emergencyPhone', 'workingHours', 'is24Hours', 'hasEmergency',
+          'hasBhyt', 'services', 'bedCount', 'headName', 'website', 'notes', 'requestedAt'
+        ]) &&
+        editData.keys().hasOnly([
+          'name', 'facilityType', 'level', 'address', 'ward', 'lat', 'lng',
+          'phone', 'emergencyPhone', 'workingHours', 'is24Hours', 'hasEmergency',
+          'hasBhyt', 'services', 'bedCount', 'headName', 'website', 'notes',
+          'submittedBy', 'requestedAt'
+        ]) &&
+        editData.name is string && editData.name.size() >= 1 && editData.name.size() <= 256 &&
+        editData.facilityType in ['hospital', 'clinic', 'health_station', 'emergency_center', 'pharmacy', 'other'] &&
+        editData.level is string && editData.level.size() >= 1 && editData.level.size() <= 128 &&
+        editData.address is string && editData.address.size() >= 1 && editData.address.size() <= 512 &&
+        editData.ward is string && editData.ward.size() >= 1 && editData.ward.size() <= 128 &&
+        editData.lat is number && editData.lat >= -90 && editData.lat <= 90 &&
+        editData.lng is number && editData.lng >= -180 && editData.lng <= 180 &&
+        editData.phone is string && editData.phone.size() >= 1 && editData.phone.size() <= 64 &&
+        editData.emergencyPhone is string && editData.emergencyPhone.size() >= 1 && editData.emergencyPhone.size() <= 64 &&
+        editData.workingHours is string && editData.workingHours.size() >= 1 && editData.workingHours.size() <= 256 &&
+        editData.is24Hours is bool &&
+        editData.hasEmergency is bool &&
+        editData.hasBhyt is bool &&
+        editData.services is string && editData.services.size() >= 1 && editData.services.size() <= 2000 &&
+        editData.bedCount is int && editData.bedCount >= 0 &&
+        editData.headName is string && editData.headName.size() >= 1 && editData.headName.size() <= 128 &&
+        editData.website is string && editData.website.size() >= 1 && editData.website.size() <= 512 &&
+        editData.notes is string && editData.notes.size() >= 1 && editData.notes.size() <= 2000 &&
+        editData.requestedAt is string && editData.requestedAt.size() >= 1 && editData.requestedAt.size() <= 64 &&
+        (!('submittedBy' in editData) || (editData.submittedBy is string && editData.submittedBy.size() <= 128));
+    }
+
+    function isValidNearbyFacility(data) {
+      return data.keys().hasAll(['name', 'facilityType', 'address', 'lat', 'lng', 'isActive', 'createdAt']) &&
+        data.keys().hasOnly([
+          'name', 'facilityType', 'level', 'address', 'ward', 'lat', 'lng',
+          'phone', 'emergencyPhone', 'workingHours', 'is24Hours', 'hasEmergency',
+          'hasBhyt', 'services', 'bedCount', 'headName', 'website', 'notes',
+          'approvalStatus', 'submittedBy', 'submittedByUid', 'submitterDeviceId', 'rejectionReason',
+          'editStatus', 'pendingEditData', 'editRequestedAt', 'editRejectionReason',
+          'isActive', 'order', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 256 &&
+        data.facilityType in ['hospital', 'clinic', 'health_station', 'emergency_center', 'pharmacy', 'other'] &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 512 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.isActive is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('level' in data) || (data.level is string && data.level.size() <= 128)) &&
+        (!('ward' in data) || (data.ward is string && data.ward.size() <= 128)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 64)) &&
+        (!('emergencyPhone' in data) || (data.emergencyPhone is string && data.emergencyPhone.size() <= 64)) &&
+        (!('workingHours' in data) || (data.workingHours is string && data.workingHours.size() <= 256)) &&
+        (!('is24Hours' in data) || data.is24Hours is bool) &&
+        (!('hasEmergency' in data) || data.hasEmergency is bool) &&
+        (!('hasBhyt' in data) || data.hasBhyt is bool) &&
+        (!('services' in data) || (data.services is string && data.services.size() <= 2000)) &&
+        (!('bedCount' in data) || data.bedCount is number) &&
+        (!('headName' in data) || (data.headName is string && data.headName.size() <= 128)) &&
+        (!('website' in data) || (data.website is string && data.website.size() <= 512)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['approved', 'pending', 'rejected']) &&
+        !(data.isActive == true && ('approvalStatus' in data) && data.approvalStatus != 'approved') &&
+        (!('submittedBy' in data) || (data.submittedBy is string && data.submittedBy.size() <= 128)) &&
+        (!('submittedByUid' in data) || (data.submittedByUid is string && data.submittedByUid.size() <= 128)) &&
+        (!('submitterDeviceId' in data) || (data.submitterDeviceId is string && data.submitterDeviceId.size() <= 128)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 512)) &&
+        (!('editStatus' in data) || data.editStatus in ['none', 'pending_edit', 'rejected_edit']) &&
+        (!('pendingEditData' in data) || isValidNearbyFacilityEditPayload(data.pendingEditData)) &&
+        (!('editRequestedAt' in data) || (data.editRequestedAt is string && data.editRequestedAt.size() <= 64)) &&
+        (!('editRejectionReason' in data) || (data.editRejectionReason is string && data.editRejectionReason.size() <= 512)) &&
+        (!('order' in data) || data.order is number) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidPendingNearbyFacility(data) {
+      return isValidNearbyFacility(data) &&
+        data.keys().hasAll([
+          'name', 'facilityType', 'level', 'address', 'ward', 'lat', 'lng',
+          'phone', 'emergencyPhone', 'workingHours', 'is24Hours', 'hasEmergency',
+          'hasBhyt', 'services', 'bedCount', 'headName', 'website', 'notes',
+          'approvalStatus', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.isActive == false &&
+        data.approvalStatus == 'pending' &&
+        data.level.size() >= 1 &&
+        data.ward.size() >= 1 &&
+        data.phone.size() >= 1 &&
+        data.emergencyPhone.size() >= 1 &&
+        data.workingHours.size() >= 1 &&
+        data.services.size() >= 1 &&
+        data.bedCount is int && data.bedCount >= 0 &&
+        data.headName.size() >= 1 &&
+        data.website.size() >= 1 &&
+        data.notes.size() >= 1;
+    }
+
+    function isOwnPendingOrRejectedFacilityUpdate() {
+      return isValidPendingNearbyFacility(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        resource.data.approvalStatus in ['pending', 'rejected'] &&
+        (
+          (
+            isSignedIn() &&
+            ('submittedByUid' in resource.data) &&
+            resource.data.submittedByUid is string &&
+            resource.data.submittedByUid.size() > 0 &&
+            resource.data.submittedByUid == request.auth.uid &&
+            (!('submittedByUid' in request.resource.data) || request.resource.data.submittedByUid == request.auth.uid)
+          ) || (
+            (!('submittedByUid' in resource.data) || resource.data.submittedByUid == '') &&
+            ('submitterDeviceId' in resource.data) &&
+            resource.data.submitterDeviceId is string &&
+            resource.data.submitterDeviceId.size() >= 6 &&
+            ('submitterDeviceId' in request.resource.data) &&
+            request.resource.data.submitterDeviceId == resource.data.submitterDeviceId
+          )
+        );
+    }
+
+    function isApprovedFacilityEditProposal() {
+      return isValidNearbyFacility(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        resource.data.isActive == true &&
+        (!('approvalStatus' in resource.data) || resource.data.approvalStatus == 'approved') &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'editStatus', 'pendingEditData', 'editRequestedAt', 'editRejectionReason', 'updatedAt'
+        ]) &&
+        request.resource.data.editStatus == 'pending_edit' &&
+        ('pendingEditData' in request.resource.data) &&
+        isValidNearbyFacilityEditPayload(request.resource.data.pendingEditData) &&
+        ('editRequestedAt' in request.resource.data) &&
+        request.resource.data.editRequestedAt is string &&
+        request.resource.data.editRequestedAt.size() >= 1 &&
+        request.resource.data.editRequestedAt.size() <= 64;
+    }
+
+    // Nearby Healthcare Facilities Directory
+    match /nearbyFacilities/{facilityId} {
+      allow get: if isValidId(facilityId) && (
+        isStaff() ||
+        resource.data.isActive == true ||
+        (
+          isSignedIn() &&
+          ('submittedByUid' in resource.data) &&
+          resource.data.submittedByUid is string &&
+          resource.data.submittedByUid.size() > 0 &&
+          resource.data.submittedByUid == request.auth.uid
+        )
+      );
+      allow list: if isStaff() ||
+        resource.data.isActive == true ||
+        (
+          isSignedIn() &&
+          ('submittedByUid' in resource.data) &&
+          resource.data.submittedByUid is string &&
+          resource.data.submittedByUid.size() > 0 &&
+          resource.data.submittedByUid == request.auth.uid
+        );
+      allow create: if isValidId(facilityId) && isNotBanned() && (
+        (isAdmin() && isValidNearbyFacility(request.resource.data)) ||
+        (
+          isValidPendingNearbyFacility(request.resource.data) &&
+          (!('submittedByUid' in request.resource.data) || request.resource.data.submittedByUid == '' || (isSignedIn() && request.resource.data.submittedByUid == request.auth.uid))
+        )
+      );
+      allow update: if isValidId(facilityId) && isNotBanned() && (
+        (isAdmin() && isValidNearbyFacility(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt) ||
+        isOwnPendingOrRejectedFacilityUpdate() ||
+        isApprovedFacilityEditProposal()
+      );
+      allow delete: if isValidId(facilityId) && isAdmin();
+    }
+
+    function isValidRescueSignal(data) {
+      return data.keys().hasAll(['phone', 'category', 'lat', 'lng', 'status', 'deviceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'phone', 'extraPhone', 'senderName', 'senderAvatarUrl',
+          'senderCitizenIdMasked', 'senderDob', 'senderGender', 'senderAddress', 'senderVerified',
+          'isForRelative', 'relativeRelation', 'usedReporterInfoAsSubstitute', 'incidentAddress',
+          'reporterName', 'reporterPhone', 'reporterCitizenIdMasked', 'reporterAddress',
+          'reporterVerified', 'isCustomLocation',
+          'category', 'note', 'lat', 'lng', 'accuracy',
+          'status', 'deviceId', 'uid', 'responderName', 'responderPhone', 'responderNote',
+          'outcome', 'referredToFacility', 'resolvedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 32 &&
+        (!('extraPhone' in data) || (data.extraPhone is string && data.extraPhone.size() <= 32)) &&
+        data.category in ['medical_emergency', 'traffic_accident', 'disaster_flood', 'fire_rescue', 'other'] &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.status in ['active', 'responding', 'resolved', 'cancelled'] &&
+        data.deviceId is string && data.deviceId.size() >= 4 && data.deviceId.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 128)) &&
+        (!('senderAvatarUrl' in data) || (data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 500000)) &&
+        (!('senderCitizenIdMasked' in data) || (data.senderCitizenIdMasked is string && data.senderCitizenIdMasked.size() <= 32)) &&
+        (!('senderDob' in data) || (data.senderDob is string && data.senderDob.size() <= 32)) &&
+        (!('senderGender' in data) || data.senderGender in ['Nam', 'Nữ', 'Khác']) &&
+        (!('senderAddress' in data) || (data.senderAddress is string && data.senderAddress.size() <= 512)) &&
+        (!('senderVerified' in data) || data.senderVerified is bool) &&
+        (!('isForRelative' in data) || data.isForRelative is bool) &&
+        (!('relativeRelation' in data) || (data.relativeRelation is string && data.relativeRelation.size() <= 64)) &&
+        (!('usedReporterInfoAsSubstitute' in data) || data.usedReporterInfoAsSubstitute is bool) &&
+        (!('incidentAddress' in data) || (data.incidentAddress is string && data.incidentAddress.size() <= 512)) &&
+        (!('reporterName' in data) || (data.reporterName is string && data.reporterName.size() <= 128)) &&
+        (!('reporterPhone' in data) || (data.reporterPhone is string && data.reporterPhone.size() <= 32)) &&
+        (!('reporterCitizenIdMasked' in data) || (data.reporterCitizenIdMasked is string && data.reporterCitizenIdMasked.size() <= 32)) &&
+        (!('reporterAddress' in data) || (data.reporterAddress is string && data.reporterAddress.size() <= 512)) &&
+        (!('reporterVerified' in data) || data.reporterVerified is bool) &&
+        (!('isCustomLocation' in data) || data.isCustomLocation is bool) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 1000)) &&
+        (!('accuracy' in data) || data.accuracy is number) &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        (!('responderName' in data) || (data.responderName is string && data.responderName.size() <= 128)) &&
+        (!('responderPhone' in data) || (data.responderPhone is string && data.responderPhone.size() <= 32)) &&
+        (!('responderNote' in data) || (data.responderNote is string && data.responderNote.size() <= 1000)) &&
+        (!('outcome' in data) || data.outcome in ['on_site', 'referred']) &&
+        (!('referredToFacility' in data) || (data.referredToFacility is string && data.referredToFacility.size() <= 256)) &&
+        (!('resolvedAt' in data) || (data.resolvedAt is string && data.resolvedAt.size() <= 64));
+    }
+
+    // Real-time SOS Rescue Signals (Public emergency coordination)
+    match /rescueSignals/{signalId} {
+      allow get: if isValidId(signalId);
+      allow list: if true;
+      allow create: if isValidId(signalId) && isNotBanned() &&
+        isValidRescueSignal(request.resource.data) &&
+        request.resource.data.status == 'active';
+      allow update: if isValidId(signalId) && isNotBanned() &&
+        isValidRescueSignal(request.resource.data) && (
+          isAdmin() || (
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.phone == resource.data.phone &&
+            request.resource.data.deviceId == resource.data.deviceId && (
+              isStaff() || (
+                resource.data.status in ['active', 'responding'] &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lat', 'lng', 'accuracy', 'incidentAddress', 'status', 'note', 'outcome', 'resolvedAt', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(signalId) && isAdmin();
+    }
+
+    function isValidStationEvent(data) {
+      return data.keys().hasAll(['title', 'eventDate', 'category', 'description', 'enableConfetti', 'enableAutoPopup', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'title', 'eventDate', 'endDate', 'startTime', 'endTime', 'location',
+          'category', 'description', 'greetingMessage', 'enableConfetti', 'enableAutoPopup',
+          'isAnnual', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 256 &&
+        data.eventDate is string && data.eventDate.size() >= 8 && data.eventDate.size() <= 32 &&
+        data.category in ['health_day', 'celebration', 'community', 'campaign', 'holiday', 'other'] &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 4000 &&
+        data.enableConfetti is bool &&
+        data.enableAutoPopup is bool &&
+        data.isActive is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 32)) &&
+        (!('startTime' in data) || (data.startTime is string && data.startTime.size() <= 16)) &&
+        (!('endTime' in data) || (data.endTime is string && data.endTime.size() <= 16)) &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 256)) &&
+        (!('greetingMessage' in data) || (data.greetingMessage is string && data.greetingMessage.size() <= 2000)) &&
+        (!('isAnnual' in data) || data.isAnnual is bool) &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    // Station Events & Holiday Celebrations
+    match /events/{eventId} {
+      allow get, list: if true;
+      allow create: if isValidId(eventId) && isAdmin() && isValidStationEvent(request.resource.data);
+      allow update: if isValidId(eventId) && isAdmin() && isValidStationEvent(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    function isValidServiceRating(data, ratingId) {
+      return data.keys().hasAll(['id', 'score', 'category', 'deviceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'score', 'category', 'comment', 'raterName', 'raterAvatarUrl',
+          'uid', 'deviceId', 'pageView', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == ratingId &&
+        data.score is int && data.score >= 1 && data.score <= 5 &&
+        data.category in ['giao_dien', 'thai_do', 'chuyen_mon', 'tien_ich'] &&
+        data.deviceId is string && data.deviceId.size() >= 4 && data.deviceId.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('comment' in data) || (data.comment is string && data.comment.size() <= 1000)) &&
+        (!('raterName' in data) || (data.raterName is string && data.raterName.size() <= 128)) &&
+        (!('raterAvatarUrl' in data) || (data.raterAvatarUrl is string && data.raterAvatarUrl.size() <= 500000)) &&
+        (!('pageView' in data) || (data.pageView is string && data.pageView.size() <= 64)) &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128));
+    }
+
+    // End-of-page 5-star Experience & Healthcare Service Ratings
+    match /serviceRatings/{ratingId} {
+      allow get, list: if true;
+      allow create: if isValidId(ratingId) && isNotBanned() &&
+        isValidServiceRating(request.resource.data, ratingId) &&
+        (!('uid' in request.resource.data) || request.resource.data.uid == '' || (isSignedIn() && request.resource.data.uid == request.auth.uid));
+      allow update: if isValidId(ratingId) && isNotBanned() &&
+        isValidServiceRating(request.resource.data, ratingId) &&
+        request.resource.data.createdAt == resource.data.createdAt && (
+          isAdmin() ||
+          (isSignedIn() && ('uid' in resource.data) && resource.data.uid == request.auth.uid && request.resource.data.get('uid', '') == request.auth.uid)
+        );
+      allow delete: if isValidId(ratingId) && isNotBanned() && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          ('uid' in resource.data) &&
+          resource.data.uid is string &&
+          resource.data.uid.size() > 0 &&
+          resource.data.uid == request.auth.uid
+        )
+      );
+    }
+
+    function isValidLegacyUserSnapshot(data, snapshotId) {
+      return data.keys().hasAll(['id', 'email', 'displayName', 'role', 'accountType', 'claimStatus', 'migratedAt']) &&
+        data.keys().hasOnly([
+          'id', 'legacyUid', 'email', 'displayName', 'phoneNumber', 'verifiedPhone',
+          'citizenId', 'dob', 'gender', 'ethnicity',
+          'provinceCode', 'provinceName', 'wardCode', 'wardName', 'address',
+          'department', 'position', 'qualification', 'role', 'accountType',
+          'expBalance', 'totalExpEarned', 'emailVerified', 'phoneVerified',
+          'citizenIdVerified', 'identityVerifiedFromDatabase', 'personalReferralCode',
+          'claimStatus', 'confirmedByUid', 'confirmedAt', 'migratedAt', 'sourceBackupTitle', 'notes'
+        ]) &&
+        data.id == snapshotId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 256 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 128 &&
+        data.role in ['super_admin', 'admin', 'leadership', 'doctor', 'nurse', 'communicator', 'staff', 'citizen', 'organization'] &&
+        data.accountType in ['citizen', 'employee', 'admin', 'organization'] &&
+        data.claimStatus in ['pending', 'confirmed', 'disputed', 'resolved'] &&
+        data.migratedAt is string && data.migratedAt.size() <= 64 &&
+        (!('expBalance' in data) || (data.expBalance is int && data.expBalance >= 0)) &&
+        (!('totalExpEarned' in data) || (data.totalExpEarned is int && data.totalExpEarned >= 0));
+    }
+
+    // Admin-staged legacy user snapshots for cross-Firebase owner reconciliation
+    match /legacyUserSnapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          resource.data.email.lower() == request.auth.token.email.lower()
+        )
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        resource.data.email.lower() == request.auth.token.email.lower()
+      );
+      allow create: if isValidId(snapshotId) && isAdmin() && isValidLegacyUserSnapshot(request.resource.data, snapshotId);
+      allow update: if isValidId(snapshotId) && isValidLegacyUserSnapshot(request.resource.data, snapshotId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          isNotBanned() &&
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email_verified == true &&
+          resource.data.email.lower() == request.auth.token.email.lower() &&
+          resource.data.claimStatus == 'pending' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimStatus', 'confirmedByUid', 'confirmedAt']) &&
+          request.resource.data.claimStatus in ['confirmed', 'disputed'] &&
+          request.resource.data.confirmedByUid == request.auth.uid
+        )
+      );
+      allow delete: if isValidId(snapshotId) && isAdmin();
+    }
+
+    function isValidUserMigrationClaim(data, claimId) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'displayName', 'claimType', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'email', 'displayName', 'snapshotId', 'claimType', 'status',
+          'disputedFields', 'userNote', 'proposedData',
+          'adminNote', 'resolvedByUid', 'resolvedByName', 'resolvedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == claimId &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 256 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 128 &&
+        data.claimType in ['confirm_exact', 'request_adjustment'] &&
+        data.status in ['pending', 'confirmed', 'disputed', 'resolved', 'rejected'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('disputedFields' in data) || (data.disputedFields is list && data.disputedFields.size() <= 20)) &&
+        (!('userNote' in data) || (data.userNote is string && data.userNote.size() <= 2000)) &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 2000));
+    }
+
+    // User Migration Verification & Discrepancy Claims (User submits -> Admin reviews/adjusts)
+    match /userMigrationClaims/{claimId} {
+      allow get: if isValidId(claimId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(claimId) && isValidUserMigrationClaim(request.resource.data, claimId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          isNotBanned() &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.status in ['pending', 'confirmed', 'disputed']
+        )
+      );
+      allow update: if isValidId(claimId) && isValidUserMigrationClaim(request.resource.data, claimId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          isNotBanned() &&
+          resource.data.uid == request.auth.uid &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.status in ['pending', 'confirmed', 'disputed']
+        )
+      );
+      allow delete: if isValidId(claimId) && isAdmin();
+    }
+
+    function isValidEpidemicCase(data, caseId) {
+      return data.keys().hasAll([
+          'id', 'diseaseType', 'lat', 'lng', 'specificAddress',
+          'wardName', 'provinceName', 'fullAddress', 'radiusMeters',
+          'status', 'recordedDate', 'reportedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'diseaseType', 'caseLabel', 'lat', 'lng',
+          'specificAddress', 'wardCode', 'wardName', 'provinceCode', 'provinceName', 'fullAddress',
+          'radiusMeters', 'status', 'recordedDate', 'notes',
+          'reportedByUid', 'reportedByName', 'reportedByRole',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == caseId &&
+        data.diseaseType in ['sot_xuat_huyet'] &&
+        (!('caseLabel' in data) || (data.caseLabel is string && data.caseLabel.size() <= 128)) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.specificAddress is string && data.specificAddress.size() <= 256 &&
+        (!('wardCode' in data) || (data.wardCode is string && data.wardCode.size() <= 32)) &&
+        data.wardName is string && data.wardName.size() >= 1 && data.wardName.size() <= 128 &&
+        (!('provinceCode' in data) || (data.provinceCode is string && data.provinceCode.size() <= 32)) &&
+        data.provinceName is string && data.provinceName.size() >= 1 && data.provinceName.size() <= 128 &&
+        data.fullAddress is string && data.fullAddress.size() >= 1 && data.fullAddress.size() <= 512 &&
+        data.radiusMeters is number && data.radiusMeters >= 10 && data.radiusMeters <= 50000 &&
+        data.status in ['active', 'monitoring', 'resolved'] &&
+        data.recordedDate is string && data.recordedDate.size() >= 8 && data.recordedDate.size() <= 32 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        data.reportedByUid is string && data.reportedByUid.size() >= 1 && data.reportedByUid.size() <= 128 &&
+        (!('reportedByName' in data) || (data.reportedByName is string && data.reportedByName.size() <= 128)) &&
+        (!('reportedByRole' in data) || (data.reportedByRole is string && data.reportedByRole.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Epidemic Cases & Containment Zones (No patient PII; visible when map toggle enabled)
+    match /epidemicCases/{caseId} {
+      allow get: if isValidId(caseId);
+      allow list: if true;
+      allow create: if isValidId(caseId) && isStaff() && isNotBanned() &&
+        isValidEpidemicCase(request.resource.data, caseId) &&
+        request.resource.data.reportedByUid == request.auth.uid;
+      allow update: if isValidId(caseId) && isStaff() && isNotBanned() &&
+        isValidEpidemicCase(request.resource.data, caseId) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        (isAdmin() || request.resource.data.reportedByUid == resource.data.reportedByUid);
+      allow delete: if isValidId(caseId) && isStaff() && isNotBanned() &&
+        (isAdmin() || resource.data.reportedByUid == request.auth.uid);
+    }
+
+    function isValidQrDeviceMeta(device) {
+      return device is map &&
+        device.keys().hasAll(['deviceName', 'platform', 'os', 'browser', 'requestedAt']) &&
+        device.keys().hasOnly(['deviceName', 'platform', 'os', 'browser', 'requestedAt']) &&
+        device.deviceName is string && device.deviceName.size() >= 1 && device.deviceName.size() <= 128 &&
+        device.platform in ['desktop', 'tablet', 'mobile'] &&
+        device.os is string && device.os.size() >= 1 && device.os.size() <= 64 &&
+        device.browser is string && device.browser.size() >= 1 && device.browser.size() <= 64 &&
+        device.requestedAt is string && device.requestedAt.size() >= 1 && device.requestedAt.size() <= 64;
+    }
+
+    function isValidQrLoginSession(data, sessionId) {
+      return data.keys().hasAll(['sessionId', 'pairCode', 'pollSecretHash', 'publicKey', 'status', 'createdAtMs', 'expiresAtMs', 'pcDevice']) &&
+        data.keys().hasOnly([
+          'sessionId', 'pairCode', 'pollSecretHash', 'publicKey', 'status',
+          'createdAtMs', 'expiresAtMs', 'pcDevice',
+          'scannerDisplayName', 'scannerEmailMasked', 'scannerUid', 'encryptedAuthBundle'
+        ]) &&
+        data.sessionId is string && data.sessionId == sessionId && data.sessionId.size() >= 8 && data.sessionId.size() <= 128 &&
+        data.pairCode is string && data.pairCode.size() >= 6 && data.pairCode.size() <= 16 &&
+        data.pollSecretHash is string && data.pollSecretHash.size() == 64 &&
+        data.publicKey is string && data.publicKey.size() >= 32 && data.publicKey.size() <= 512 &&
+        data.status in ['pending', 'scanned', 'approved', 'rejected', 'expired', 'consumed'] &&
+        data.createdAtMs is int && data.createdAtMs > 0 &&
+        data.expiresAtMs is int && data.expiresAtMs > data.createdAtMs && data.expiresAtMs <= data.createdAtMs + 600000 &&
+        isValidQrDeviceMeta(data.pcDevice) &&
+        (!('scannerDisplayName' in data) || (data.scannerDisplayName is string && data.scannerDisplayName.size() <= 128)) &&
+        (!('scannerEmailMasked' in data) || (data.scannerEmailMasked is string && data.scannerEmailMasked.size() <= 128)) &&
+        (!('scannerUid' in data) || (data.scannerUid is string && data.scannerUid.size() <= 128)) &&
+        (!('encryptedAuthBundle' in data) || (data.encryptedAuthBundle is string && data.encryptedAuthBundle.size() <= 16000));
+    }
+
+    function isValidQrPairCode(data, pairCode) {
+      return data.keys().hasAll(['pairCode', 'sessionId', 'expiresAtMs']) &&
+        data.keys().hasOnly(['pairCode', 'sessionId', 'expiresAtMs']) &&
+        data.pairCode is string && data.pairCode == pairCode && data.pairCode.size() >= 6 && data.pairCode.size() <= 16 &&
+        data.sessionId is string && isValidId(data.sessionId) &&
+        data.expiresAtMs is int && data.expiresAtMs > 0;
+    }
+
+    // Cross-device QR login sessions (ECDH-encrypted payload; no list queries permitted)
+    match /qrLoginSessions/{sessionId} {
+      allow get: if isValidId(sessionId);
+      allow list: if false;
+      allow create: if isValidId(sessionId) &&
+        isValidQrLoginSession(request.resource.data, sessionId) &&
+        request.resource.data.status == 'pending' &&
+        !('encryptedAuthBundle' in request.resource.data) &&
+        !('scannerUid' in request.resource.data);
+      allow update: if isValidId(sessionId) &&
+        isValidQrLoginSession(request.resource.data, sessionId) &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.pairCode == resource.data.pairCode &&
+        request.resource.data.pollSecretHash == resource.data.pollSecretHash &&
+        request.resource.data.publicKey == resource.data.publicKey &&
+        request.resource.data.createdAtMs == resource.data.createdAtMs &&
+        request.resource.data.expiresAtMs == resource.data.expiresAtMs &&
+        request.resource.data.pcDevice == resource.data.pcDevice && (
+          (
+            isSignedIn() &&
+            isNotBanned() &&
+            resource.data.status in ['pending', 'scanned'] &&
+            request.resource.data.status in ['scanned', 'approved', 'rejected'] &&
+            request.resource.data.get('scannerUid', '') == request.auth.uid
+          ) || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'encryptedAuthBundle']) &&
+            request.resource.data.status in ['consumed', 'expired'] &&
+            request.resource.data.get('encryptedAuthBundle', '') == ''
+          )
+        );
+      allow delete: if isValidId(sessionId) && isAdmin();
+    }
+
+    // Short-lived 6-char QR pair code lookup registry (signed-in mobile scanners only)
+    match /qrPairCodes/{pairCode} {
+      allow get: if isValidId(pairCode) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(pairCode) && isValidQrPairCode(request.resource.data, pairCode);
+      allow update: if false;
+      allow delete: if isValidId(pairCode) && (isSignedIn() || isAdmin());
+    }
+
+    // SePay Payment Orders (Admins full access; owners read-only)
+    match /paymentOrders/{orderCode} {
+      allow get: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if isValidId(orderCode) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,1047 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account information and profile details",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 256 },
+        "displayName": { "type": "string", "maxLength": 128 },
+        "phoneNumber": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "organization", "user", "other", "leadership", "doctor", "nurse", "communicator", "staff", "citizen"] },
+        "accountType": { "type": "string", "enum": ["super_admin", "admin", "organization", "user", "other", "citizen", "employee"] },
+        "department": { "type": "string", "maxLength": 128 },
+        "position": { "type": "string", "maxLength": 128 },
+        "qualification": { "type": "string", "maxLength": 128 },
+        "citizenId": { "type": "string", "maxLength": 32 },
+        "dob": { "type": "string", "maxLength": 32 },
+        "gender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "ethnicity": { "type": "string", "maxLength": 64 },
+        "provinceCode": { "type": "string", "maxLength": 16 },
+        "provinceName": { "type": "string", "maxLength": 128 },
+        "wardCode": { "type": "string", "maxLength": 16 },
+        "wardName": { "type": "string", "maxLength": 128 },
+        "address": { "type": "string", "maxLength": 256 },
+        "status": { "type": "string", "enum": ["active", "pending_approval", "suspended", "banned"] },
+        "banType": { "type": "string", "enum": ["temporary", "permanent", ""] },
+        "bannedUntil": { "type": "string", "maxLength": 64 },
+        "bannedUntilMs": { "type": "number" },
+        "banReason": { "type": "string", "maxLength": 512 },
+        "bannedAt": { "type": "string", "maxLength": 64 },
+        "bannedByUid": { "type": "string", "maxLength": 128 },
+        "bannedByName": { "type": "string", "maxLength": 128 },
+        "avatarUrl": { "type": "string", "maxLength": 500000 },
+        "twoFactorEnabled": { "type": "boolean" },
+        "twoFactorUpdatedAt": { "type": "string", "maxLength": 64 },
+        "hasPasswordLinked": { "type": "boolean" },
+        "smsMfaEnabled": { "type": "boolean" },
+        "smsMfaPhoneMasked": { "type": "string", "maxLength": 32 },
+        "emailVerified": { "type": "boolean" },
+        "emailVerifiedAt": { "type": "string", "maxLength": 64 },
+        "phoneVerified": { "type": "boolean" },
+        "verifiedPhone": { "type": "string", "maxLength": 32 },
+        "phoneVerifiedAt": { "type": "string", "maxLength": 64 },
+        "citizenIdVerified": { "type": "boolean" },
+        "citizenIdVerifiedAt": { "type": "string", "maxLength": 64 },
+        "identityVerifiedFromDatabase": { "type": "boolean" },
+        "allowIdentityEditByAdmin": { "type": "boolean" },
+        "googleLinked": { "type": "boolean" },
+        "facebookLinked": { "type": "boolean" },
+        "zaloLinked": { "type": "boolean" },
+        "zaloId": { "type": "string", "maxLength": 128 },
+        "zaloName": { "type": "string", "maxLength": 128 },
+        "zaloAvatarUrl": { "type": "string", "maxLength": 2000 },
+        "referralCodeUsed": { "type": "string", "maxLength": 64 },
+        "personalReferralCode": { "type": "string", "maxLength": 64 },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "referredByCode": { "type": "string", "maxLength": 64 },
+        "expBalance": { "type": "number" },
+        "totalExpEarned": { "type": "number" },
+        "lastRewardClaimRefUid": { "type": "string", "maxLength": 128 },
+        "lastStoreOrderId": { "type": "string", "maxLength": 128 },
+        "migrationStatus": { "type": "string", "enum": ["none", "pending_review", "confirmed", "disputed"] },
+        "migrationConfirmedAt": { "type": "string", "maxLength": 64 },
+        "migrationSnapshotId": { "type": "string", "maxLength": 128 },
+        "organizationName": { "type": "string", "maxLength": 256 },
+        "organizationType": { "type": "string", "enum": ["clinic", "pharmacy", "school", "enterprise", "agency", "other"] },
+        "taxCode": { "type": "string", "maxLength": 64 },
+        "businessLicenseNumber": { "type": "string", "maxLength": 128 },
+        "licenseIssueDate": { "type": "string", "maxLength": 64 },
+        "licenseIssuer": { "type": "string", "maxLength": 128 },
+        "legalRepresentative": { "type": "string", "maxLength": 128 },
+        "representativeCitizenId": { "type": "string", "maxLength": 32 },
+        "operatingField": { "type": "string", "maxLength": 128 },
+        "organizationAddress": { "type": "string", "maxLength": 256 },
+        "organizationPhone": { "type": "string", "maxLength": 32 },
+        "organizationEmail": { "type": "string", "maxLength": 128 },
+        "isVip": { "type": "boolean" },
+        "vipTier": { "type": "string", "maxLength": 64 },
+        "vipPackageName": { "type": "string", "maxLength": 128 },
+        "vipActivatedAt": { "type": "string", "maxLength": 64 },
+        "vipExpiresAt": { "type": "string", "maxLength": 64 },
+        "vipOrderCode": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "displayName", "role", "accountType"]
+    },
+    "UserSecurityTotp": {
+      "title": "UserSecurityTotp",
+      "description": "Owner-isolated TOTP 2FA secret and recovery codes for Authenticator integration",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "secret": { "type": "string", "maxLength": 128 },
+        "recoveryCodes": { "type": "array", "description": "One-time recovery codes (max 12)" },
+        "issuer": { "type": "string", "maxLength": 128 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["enabled", "secret", "updatedAt"]
+    },
+    "UserVerifiedDevice": {
+      "title": "UserVerifiedDevice",
+      "description": "Verified and trusted login devices per user account",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "deviceName": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["mobile", "tablet", "desktop"] },
+        "os": { "type": "string", "maxLength": 64 },
+        "browser": { "type": "string", "maxLength": 64 },
+        "isTrusted": { "type": "boolean" },
+        "verificationMethod": { "type": "string", "enum": ["password", "google", "facebook", "zalo", "qr", "phone", "anonymous", "play_games", "game_center", "apple", "github", "microsoft", "twitter", "yahoo", "oidc", "saml", "biometric", "sms_mfa", "sms_otp", "totp_2fa", "manual"] },
+        "biometricEnabled": { "type": "boolean" },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "firstSeenAt": { "type": "string", "maxLength": 64 },
+        "lastActiveAt": { "type": "string", "maxLength": 64 },
+        "activeSessionId": { "type": "string", "maxLength": 128 },
+        "isSessionActive": { "type": "boolean" },
+        "sessionStartedAt": { "type": "string", "maxLength": 64 },
+        "lastHeartbeatAt": { "type": "string", "maxLength": 64 },
+        "lastHeartbeatMs": { "type": "number" },
+        "forceLogoutSessionId": { "type": "string", "maxLength": 128 },
+        "forceLogoutRequestedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["deviceId", "deviceName", "platform", "isTrusted", "verifiedAt", "lastActiveAt"]
+    },
+    "VerifiedIdentifier": {
+      "title": "VerifiedIdentifier",
+      "description": "Immutable exclusive lock registry for verified emails, phone numbers, and citizen IDs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["email", "phone", "cccd"] },
+        "valueMasked": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "locked": { "type": "boolean" },
+        "verifiedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "type", "ownerUid", "locked", "verifiedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Two-tier (Super Admin and Admin) invite/referral codes for Admin or Cán bộ Y tế account registration",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "issuerTier": { "type": "string", "enum": ["super_admin", "admin"] },
+        "targetAccountType": { "type": "string", "enum": ["user", "organization", "other", "admin", "employee", "citizen"] },
+        "targetRole": { "type": "string", "enum": ["user", "organization", "other", "admin", "staff", "doctor", "nurse", "communicator", "leadership", "citizen"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "usedCount": { "type": "number" },
+        "lastUsedAt": { "type": "string", "maxLength": 64 },
+        "lastUsedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["code", "active", "targetAccountType", "targetRole", "createdByUid", "createdAt", "usedCount"]
+    },
+    "UserReferralLink": {
+      "title": "UserReferralLink",
+      "description": "Publicly resolvable personal referral code registry mapping codes to owner UIDs without exposing PII",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["code", "ownerUid", "ownerName", "createdAt"]
+    },
+    "ReferralTracking": {
+      "title": "ReferralTracking",
+      "description": "Tracks 3-step verification progress (excluding Authenticator) and +1000 EXP reward disbursement per referred user",
+      "type": "object",
+      "properties": {
+        "referredUid": { "type": "string", "maxLength": 128 },
+        "referredName": { "type": "string", "maxLength": 128 },
+        "referredEmailMasked": { "type": "string", "maxLength": 256 },
+        "referrerUid": { "type": "string", "maxLength": 128 },
+        "referralCode": { "type": "string", "maxLength": 64 },
+        "stepsCompleted": { "type": "object" },
+        "qualifiedForReward": { "type": "boolean" },
+        "rewarded": { "type": "boolean" },
+        "expAwarded": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "rewardedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["referredUid", "referredName", "referrerUid", "referralCode", "stepsCompleted", "qualifiedForReward", "rewarded", "expAwarded", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily semi-automatic personnel attendance record (co_quan, truc, ra_truc, nghi)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 16 },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "staffName": { "type": "string", "maxLength": 128 },
+        "department": { "type": "string", "maxLength": 128 },
+        "position": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["co_quan", "truc", "ra_truc", "nghi"] },
+        "note": { "type": "string", "maxLength": 512 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "date", "staffId", "staffName", "status", "updatedByUid", "updatedAt"]
+    },
+    "StoreItem": {
+      "title": "StoreItem",
+      "description": "EXP reward redemption store catalog managed by Admin and Super Admin",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 256 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "priceExp": { "type": "number" },
+        "stock": { "type": "number" },
+        "category": { "type": "string", "enum": ["qua_tang", "dich_vu_y_te", "voucher", "vat_tu", "khac"] },
+        "imageUrl": { "type": "string", "maxLength": 2000 },
+        "isActive": { "type": "boolean" },
+        "redeemCount": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "description", "priceExp", "stock", "category", "isActive", "createdAt", "updatedAt"]
+    },
+    "StoreOrder": {
+      "title": "StoreOrder",
+      "description": "EXP store item redemption orders and status tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemName": { "type": "string", "maxLength": 256 },
+        "itemImageUrl": { "type": "string", "maxLength": 2000 },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 128 },
+        "buyerEmail": { "type": "string", "maxLength": 256 },
+        "buyerPhone": { "type": "string", "maxLength": 32 },
+        "expCost": { "type": "number" },
+        "quantity": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "delivered", "cancelled"] },
+        "note": { "type": "string", "maxLength": 1000 },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "itemId", "itemName", "buyerUid", "buyerName", "expCost", "quantity", "status", "createdAt", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "News articles, health education, and communications",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 256 },
+        "summary": { "type": "string", "maxLength": 512 },
+        "content": { "type": "string", "maxLength": 50000 },
+        "category": { "type": "string", "maxLength": 64 },
+        "thumbnail": { "type": "string", "maxLength": 1024 },
+        "isPinned": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["published", "draft", "archived"] },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 128 },
+        "views": { "type": "number" },
+        "publishedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "content", "category", "status", "authorUid"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Official notices, vaccination schedules, and alerts",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 256 },
+        "content": { "type": "string", "maxLength": 10000 },
+        "type": { "type": "string", "enum": ["emergency", "vaccination", "schedule", "general"] },
+        "target": { "type": "string", "enum": ["all", "citizens", "employees"] },
+        "isPinned": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "content", "type", "target"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Healthcare services catalog and instructions",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 256 },
+        "category": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "targetAudience": { "type": "string", "maxLength": 256 },
+        "procedure": { "type": "string", "maxLength": 4000 },
+        "requiredDocuments": { "type": "string", "maxLength": 1000 },
+        "executionTime": { "type": "string", "maxLength": 128 },
+        "location": { "type": "string", "maxLength": 256 },
+        "contactPhone": { "type": "string", "maxLength": 64 },
+        "inCharge": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["name", "category", "description"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Citizen appointment and consultation requests",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string", "maxLength": 64 },
+        "fullName": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "citizenIdMasked": { "type": "string", "maxLength": 32 },
+        "serviceId": { "type": "string", "maxLength": 128 },
+        "serviceName": { "type": "string", "maxLength": 256 },
+        "appointmentDate": { "type": "string", "maxLength": 32 },
+        "timeSlot": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "completed", "cancelled"] },
+        "responseNotes": { "type": "string", "maxLength": 1000 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["fullName", "phone", "serviceName", "appointmentDate", "timeSlot", "status"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Citizen feedback, suggestions, and petitions",
+      "type": "object",
+      "properties": {
+        "ticketCode": { "type": "string", "maxLength": 64 },
+        "fullName": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 256 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 64 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "isAnonymous": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["new", "processing", "forwarded", "responded", "resolved", "rejected", "withdrawn"] },
+        "response": { "type": "string", "maxLength": 4000 },
+        "assignedDepartment": { "type": "string", "maxLength": 128 },
+        "attachments": { "type": "array", "description": "Uploaded file/image/video metadata stored on GitHub (<= 20MB each)" },
+        "githubBackupUrl": { "type": "string", "maxLength": 1024 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "withdrawnAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ticketCode", "category", "content", "status"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Internal staff workflow assignments and progress",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 256 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "assigneeUid": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 128 },
+        "department": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "under_review", "completed", "overdue", "suspended"] },
+        "dueDate": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "assigneeUid", "status", "priority", "dueDate"]
+    },
+    "WorkSchedule": {
+      "title": "WorkSchedule",
+      "description": "Medical duty rosters, immunization days, and shifts",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 256 },
+        "type": { "type": "string", "enum": ["duty", "clinic", "vaccine", "meeting", "community"] },
+        "date": { "type": "string", "maxLength": 32 },
+        "shift": { "type": "string", "enum": ["morning", "afternoon", "night", "full_day"] },
+        "staffNames": { "type": "string", "maxLength": 512 },
+        "doctorName": { "type": "string", "maxLength": 128 },
+        "nurseName": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "department": { "type": "string", "maxLength": 128 },
+        "location": { "type": "string", "maxLength": 256 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isPublic": { "type": "boolean" }
+      },
+      "required": ["title", "type", "date", "shift", "staffNames"]
+    },
+    "DocumentItem": {
+      "title": "DocumentItem",
+      "description": "Legal policies, clinical guidelines, and directives",
+      "type": "object",
+      "properties": {
+        "docNumber": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 512 },
+        "category": { "type": "string", "maxLength": 64 },
+        "issueDate": { "type": "string", "maxLength": 64 },
+        "issuer": { "type": "string", "maxLength": 128 },
+        "fileUrl": { "type": "string", "maxLength": 750000 },
+        "fileType": { "type": "string", "enum": ["pdf", "docx", "xlsx", "link"] },
+        "fileSize": { "type": "string", "maxLength": 64 },
+        "fileName": { "type": "string", "maxLength": 256 },
+        "mimeType": { "type": "string", "maxLength": 128 },
+        "githubPath": { "type": "string", "maxLength": 512 },
+        "githubHtmlUrl": { "type": "string", "maxLength": 1024 },
+        "githubSha": { "type": "string", "maxLength": 128 },
+        "attachments": { "type": "array", "description": "Additional appendix and supporting attachments for the document" },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "isImportant": { "type": "boolean" },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["docNumber", "title", "category", "issueDate"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "System security audit and operation history",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 128 },
+        "module": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userUid", "action", "module", "timestamp"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Station configuration, contact info, and branding",
+      "type": "object",
+      "properties": {
+        "stationName": { "type": "string", "maxLength": 256 },
+        "subTitle": { "type": "string", "maxLength": 256 },
+        "address": { "type": "string", "maxLength": 512 },
+        "hotline": { "type": "string", "maxLength": 32 },
+        "emergencyPhone": { "type": "string", "maxLength": 32 },
+        "emergencyNote": { "type": "string", "maxLength": 512 },
+        "emergencyContacts": { "type": "array", "description": "Configured 24/7 emergency numbers with individual notes" },
+        "email": { "type": "string", "maxLength": 128 },
+        "workingHours": { "type": "string", "maxLength": 256 },
+        "leaderName": { "type": "string", "maxLength": 128 },
+        "bannerNotice": { "type": "string", "maxLength": 1000 },
+        "coverImageUrl": { "type": "string", "maxLength": 500000, "description": "Station portal hero cover image URL or compressed image data URI" },
+        "vaccinationSchedules": { "type": "array", "description": "Priority vaccination schedules configured in admin console" },
+        "workScheduleConfig": { "type": "object", "description": "Configured weekly clinic and administrative work schedule combined with 24/7 duty roster" },
+        "holidaySchedules": { "type": "array", "description": "Configured public holiday schedules with automatic holiday notification banner and modal" },
+        "startupPopup": { "type": "object", "description": "Opening page popup announcement configuration" },
+        "orgChart": { "type": "object", "description": "Hierarchical organizational chart of leadership, departments, heads, deputies, and staff with professional titles" },
+        "socialLinks": { "type": "object", "description": "Social channel links (Facebook, Zalo, TikTok, YouTube)" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 1000 },
+        "cccdLookupEnabled": { "type": "boolean", "description": "Enable or disable automatic citizen CCCD database lookup" },
+        "epidemicMapButtonVisible": { "type": "boolean", "description": "Admin toggle to show or hide the Xem ban do dich benh toggle for all users on the map" },
+        "hiddenTabs": { "type": "array", "description": "Sidebar tab IDs hidden from public visitors" },
+        "tabMaintenance": { "type": "object", "description": "Per-tab maintenance toggle map" },
+        "sidebarColors": { "type": "object", "description": "Independent public and admin sidebar group color toggles" },
+        "navLabelConfig": { "type": "object", "description": "Admin-configured custom display labels and badges for major groups and sub-tabs across portal and admin sidebars" },
+        "authProvidersConfig": { "type": "object", "description": "Per-provider enable, disable, or maintenance status configuration" },
+        "editorialBoard": { "type": "string", "maxLength": 256 },
+        "responsiblePerson": { "type": "string", "maxLength": 256 },
+        "copyrightText": { "type": "string", "maxLength": 512 },
+        "softwareTeamContact": { "type": "object", "description": "Software and technical support team contact details displayed publicly" },
+        "lastBackupAt": { "type": "string", "maxLength": 64 },
+        "autoBackupGithubEnabled": { "type": "boolean" },
+        "lastGithubBackupAt": { "type": "string", "maxLength": 64 },
+        "lastGithubBackupDay": { "type": "string", "maxLength": 16 },
+        "lastAutoGithubBackupAttemptDay": { "type": "string", "maxLength": 16 },
+        "lastAutoGithubBackupStatus": { "type": "string", "enum": ["success", "failed"] },
+        "lastAutoGithubBackupError": { "type": "string", "maxLength": 512 },
+        "accessControl": { "type": "object", "description": "Platform, device, and browser access restriction toggle configuration" },
+        "rolePermissions": { "type": "object", "description": "Per-role permission policies (Super Admin full access, Admin, User, Guest with login-required gates)" },
+        "bhxhApi": { "type": "object", "description": "Public non-secret BHXH API gateway integration settings (Cong van 366/BHXH-CNTT)" },
+        "aiAutomation": { "type": "object", "description": "Gemini AI automation feature toggles (auto scan documents on upload, auto summary, smart need finder)" },
+        "portalApps": { "type": "array", "description": "Configured smartphone-style launcher apps (name, url, auto-extracted logoUrl, category)" },
+        "portalAppCategories": { "type": "array", "description": "Custom categories configured by Admin for Apps Launcher alongside defaults" },
+        "migrationReconciliationActive": { "type": "boolean", "description": "Prompts signed-in users to review and verify/reconcile their migrated profile after Firebase migration" },
+        "migrationBannerNote": { "type": "string", "maxLength": 512 },
+        "sepayConfig": { "type": "object", "description": "Public SePay bank account, VietQR template, webhook endpoint URL, and VIP pricing configuration" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["stationName", "address", "hotline"]
+    },
+    "BackupItem": {
+      "title": "BackupItem",
+      "description": "Full system snapshot backup item",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 256 },
+        "version": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "sizeBytes": { "type": "number" },
+        "collectionsIncluded": { "type": "array", "description": "List of backed up Firestore collections" },
+        "stats": { "type": "object", "description": "Record counts per collection" },
+        "storageType": { "type": "string", "enum": ["cloud", "github"] },
+        "githubPath": { "type": "string", "maxLength": 512 },
+        "githubHtmlUrl": { "type": "string", "maxLength": 1024 },
+        "encoding": { "type": "string", "enum": ["json", "base64", "chunked"] },
+        "isChunked": { "type": "boolean" },
+        "chunkCount": { "type": "number" },
+        "isAutoBackup": { "type": "boolean" },
+        "dataJson": { "type": "string" }
+      },
+      "required": ["title", "version", "createdAt", "createdBy", "dataJson"]
+    },
+    "BackupChunk": {
+      "title": "BackupChunk",
+      "description": "Ordered serialized chunk belonging to a large Cloud Firestore BackupItem",
+      "type": "object",
+      "properties": {
+        "chunkIndex": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "data": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["chunkIndex", "totalChunks", "data"]
+    },
+    "BusinessTrip": {
+      "title": "BusinessTrip",
+      "description": "Staff business trips, training, conferences, and off-site duty assignments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 256 },
+        "purpose": { "type": "string", "maxLength": 1000 },
+        "destination": { "type": "string", "maxLength": 256 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "participants": { "type": "array" },
+        "participantNames": { "type": "array" },
+        "department": { "type": "string", "maxLength": 128 },
+        "leaderName": { "type": "string", "maxLength": 128 },
+        "vehicleOrTransport": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["upcoming", "ongoing", "completed", "cancelled"] },
+        "isPublic": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "destination", "startDate", "endDate", "status", "createdAt", "updatedAt"]
+    },
+    "TargetedNotification": {
+      "title": "TargetedNotification",
+      "description": "Targeted alerts and messages for citizens or staff",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 256 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "targetType": { "type": "string", "enum": ["all", "individual", "organization", "bulk_cccd"] },
+        "priority": { "type": "string", "enum": ["hoatoc", "khan", "binhthuong"] },
+        "readByUids": { "type": "array" },
+        "readByDeviceIds": { "type": "array" },
+        "viewCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "content", "targetType", "priority"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Device Web Push subscription metadata for offline background notification delivery",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "endpoint": { "type": "string", "maxLength": 2048 },
+        "keys": { "type": "object" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "citizenId": { "type": "string", "maxLength": 32 },
+        "phoneNumber": { "type": "string", "maxLength": 32 },
+        "department": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["deviceId", "endpoint", "keys", "updatedAt"]
+    },
+    "SiteStats": {
+      "title": "SiteStats",
+      "description": "Aggregated portal visitor statistics (today, month, year, total)",
+      "type": "object",
+      "properties": {
+        "dayKey": { "type": "string", "maxLength": 16 },
+        "dayCount": { "type": "number" },
+        "monthKey": { "type": "string", "maxLength": 16 },
+        "monthCount": { "type": "number" },
+        "yearKey": { "type": "string", "maxLength": 8 },
+        "yearCount": { "type": "number" },
+        "total": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["dayKey", "dayCount", "monthKey", "monthCount", "yearKey", "yearCount", "total"]
+    },
+    "OnlinePresence": {
+      "title": "OnlinePresence",
+      "description": "Active visitor session heartbeat",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "lastSeenMs": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["sessionId", "lastSeenMs"]
+    },
+    "NearbyFacility": {
+      "title": "NearbyFacility",
+      "description": "Nearby healthcare facilities directory managed by admins",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 256 },
+        "facilityType": { "type": "string", "enum": ["hospital", "clinic", "health_station", "emergency_center", "pharmacy", "other"] },
+        "level": { "type": "string", "maxLength": 128 },
+        "address": { "type": "string", "maxLength": 512 },
+        "ward": { "type": "string", "maxLength": 128 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "phone": { "type": "string", "maxLength": 64 },
+        "emergencyPhone": { "type": "string", "maxLength": 64 },
+        "workingHours": { "type": "string", "maxLength": 256 },
+        "is24Hours": { "type": "boolean" },
+        "hasEmergency": { "type": "boolean" },
+        "hasBhyt": { "type": "boolean" },
+        "services": { "type": "string", "maxLength": 2000 },
+        "bedCount": { "type": "number" },
+        "headName": { "type": "string", "maxLength": 128 },
+        "website": { "type": "string", "maxLength": 512 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "approvalStatus": { "type": "string", "enum": ["approved", "pending", "rejected"] },
+        "submittedBy": { "type": "string", "maxLength": 128 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submitterDeviceId": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 512 },
+        "editStatus": { "type": "string", "enum": ["none", "pending_edit", "rejected_edit"] },
+        "pendingEditData": { "type": "object" },
+        "editRequestedAt": { "type": "string", "maxLength": 64 },
+        "editRejectionReason": { "type": "string", "maxLength": 512 },
+        "isActive": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "facilityType", "address", "lat", "lng", "isActive", "createdAt"]
+    },
+    "RescueSignal": {
+      "title": "RescueSignal",
+      "description": "Real-time SOS emergency rescue signals broadcast by citizens with live GPS and phone",
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "maxLength": 32 },
+        "extraPhone": { "type": "string", "maxLength": 32 },
+        "senderName": { "type": "string", "maxLength": 128 },
+        "senderAvatarUrl": { "type": "string", "maxLength": 500000 },
+        "senderCitizenIdMasked": { "type": "string", "maxLength": 32 },
+        "senderDob": { "type": "string", "maxLength": 32 },
+        "senderGender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "senderAddress": { "type": "string", "maxLength": 512 },
+        "senderVerified": { "type": "boolean" },
+        "isForRelative": { "type": "boolean" },
+        "relativeRelation": { "type": "string", "maxLength": 64 },
+        "usedReporterInfoAsSubstitute": { "type": "boolean" },
+        "incidentAddress": { "type": "string", "maxLength": 512 },
+        "reporterName": { "type": "string", "maxLength": 128 },
+        "reporterPhone": { "type": "string", "maxLength": 32 },
+        "reporterCitizenIdMasked": { "type": "string", "maxLength": 32 },
+        "reporterAddress": { "type": "string", "maxLength": 512 },
+        "reporterVerified": { "type": "boolean" },
+        "isCustomLocation": { "type": "boolean" },
+        "category": { "type": "string", "enum": ["medical_emergency", "traffic_accident", "disaster_flood", "fire_rescue", "other"] },
+        "note": { "type": "string", "maxLength": 1000 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "responding", "resolved", "cancelled"] },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "responderName": { "type": "string", "maxLength": 128 },
+        "responderPhone": { "type": "string", "maxLength": 32 },
+        "responderNote": { "type": "string", "maxLength": 1000 },
+        "outcome": { "type": "string", "enum": ["on_site", "referred"] },
+        "referredToFacility": { "type": "string", "maxLength": 256 },
+        "resolvedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["phone", "category", "lat", "lng", "status", "deviceId", "createdAt", "updatedAt"]
+    },
+    "StationEvent": {
+      "title": "StationEvent",
+      "description": "Scheduled station events, holidays, greetings, and automatic celebration confetti configuration",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 256 },
+        "eventDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "location": { "type": "string", "maxLength": 256 },
+        "category": { "type": "string", "enum": ["health_day", "celebration", "community", "campaign", "holiday", "other"] },
+        "description": { "type": "string", "maxLength": 4000 },
+        "greetingMessage": { "type": "string", "maxLength": 2000 },
+        "enableConfetti": { "type": "boolean" },
+        "enableAutoPopup": { "type": "boolean" },
+        "isAnnual": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "eventDate", "category", "description", "enableConfetti", "enableAutoPopup", "isActive", "createdAt", "updatedAt"]
+    },
+    "ServiceRating": {
+      "title": "ServiceRating",
+      "description": "End-of-page citizen and visitor 5-star experience & healthcare service rating",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "score": { "type": "number" },
+        "category": { "type": "string", "enum": ["giao_dien", "thai_do", "chuyen_mon", "tien_ich"] },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "raterName": { "type": "string", "maxLength": 128 },
+        "raterAvatarUrl": { "type": "string", "maxLength": 500000 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "pageView": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "score", "category", "deviceId", "createdAt", "updatedAt"]
+    },
+    "LegacyUserSnapshot": {
+      "title": "LegacyUserSnapshot",
+      "description": "Staged user profile snapshot imported from a backup during cross-Firebase migration for verified email owner reconciliation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "legacyUid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 256 },
+        "displayName": { "type": "string", "maxLength": 128 },
+        "phoneNumber": { "type": "string", "maxLength": 32 },
+        "verifiedPhone": { "type": "string", "maxLength": 32 },
+        "citizenId": { "type": "string", "maxLength": 32 },
+        "dob": { "type": "string", "maxLength": 32 },
+        "gender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "ethnicity": { "type": "string", "maxLength": 64 },
+        "provinceCode": { "type": "string", "maxLength": 16 },
+        "provinceName": { "type": "string", "maxLength": 128 },
+        "wardCode": { "type": "string", "maxLength": 16 },
+        "wardName": { "type": "string", "maxLength": 128 },
+        "address": { "type": "string", "maxLength": 256 },
+        "department": { "type": "string", "maxLength": 128 },
+        "position": { "type": "string", "maxLength": 128 },
+        "qualification": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "leadership", "doctor", "nurse", "communicator", "staff", "citizen", "organization"] },
+        "accountType": { "type": "string", "enum": ["citizen", "employee", "admin", "organization"] },
+        "expBalance": { "type": "number" },
+        "totalExpEarned": { "type": "number" },
+        "emailVerified": { "type": "boolean" },
+        "phoneVerified": { "type": "boolean" },
+        "citizenIdVerified": { "type": "boolean" },
+        "identityVerifiedFromDatabase": { "type": "boolean" },
+        "personalReferralCode": { "type": "string", "maxLength": 64 },
+        "claimStatus": { "type": "string", "enum": ["pending", "confirmed", "disputed", "resolved"] },
+        "confirmedByUid": { "type": "string", "maxLength": 128 },
+        "confirmedAt": { "type": "string", "maxLength": 64 },
+        "migratedAt": { "type": "string", "maxLength": 64 },
+        "sourceBackupTitle": { "type": "string", "maxLength": 256 },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "email", "displayName", "role", "accountType", "claimStatus", "migratedAt"]
+    },
+    "UserMigrationClaim": {
+      "title": "UserMigrationClaim",
+      "description": "Signed-in user verification confirmation or discrepancy adjustment request after cross-Firebase migration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 256 },
+        "displayName": { "type": "string", "maxLength": 128 },
+        "snapshotId": { "type": "string", "maxLength": 128 },
+        "claimType": { "type": "string", "enum": ["confirm_exact", "request_adjustment"] },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "disputed", "resolved", "rejected"] },
+        "disputedFields": { "type": "array" },
+        "userNote": { "type": "string", "maxLength": 2000 },
+        "proposedData": { "type": "object" },
+        "adminNote": { "type": "string", "maxLength": 2000 },
+        "resolvedByUid": { "type": "string", "maxLength": 128 },
+        "resolvedByName": { "type": "string", "maxLength": 128 },
+        "resolvedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "uid", "email", "displayName", "claimType", "status", "createdAt", "updatedAt"]
+    },
+    "EpidemicCase": {
+      "title": "EpidemicCase",
+      "description": "Epidemic outbreak case geolocation and containment perimeter radius (e.g., Dengue / Sot xuat huyet)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "diseaseType": { "type": "string", "enum": ["sot_xuat_huyet"] },
+        "caseLabel": { "type": "string", "maxLength": 128 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "specificAddress": { "type": "string", "maxLength": 256 },
+        "wardCode": { "type": "string", "maxLength": 32 },
+        "wardName": { "type": "string", "maxLength": 128 },
+        "provinceCode": { "type": "string", "maxLength": 32 },
+        "provinceName": { "type": "string", "maxLength": 128 },
+        "fullAddress": { "type": "string", "maxLength": 512 },
+        "radiusMeters": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "monitoring", "resolved"] },
+        "recordedDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "reportedByUid": { "type": "string", "maxLength": 128 },
+        "reportedByName": { "type": "string", "maxLength": 128 },
+        "reportedByRole": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "diseaseType", "lat", "lng", "wardName", "provinceName", "fullAddress", "radiusMeters", "status", "recordedDate", "reportedByUid", "createdAt", "updatedAt"]
+    },
+    "QrLoginSession": {
+      "title": "QrLoginSession",
+      "description": "Cross-device QR login handoff session with ephemeral ECDH public key and encrypted auth bundle",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "pairCode": { "type": "string", "maxLength": 16 },
+        "pollSecretHash": { "type": "string", "maxLength": 64 },
+        "publicKey": { "type": "string", "maxLength": 512 },
+        "status": { "type": "string", "enum": ["pending", "scanned", "approved", "rejected", "expired", "consumed"] },
+        "createdAtMs": { "type": "number" },
+        "expiresAtMs": { "type": "number" },
+        "pcDevice": { "type": "object" },
+        "scannerDisplayName": { "type": "string", "maxLength": 128 },
+        "scannerEmailMasked": { "type": "string", "maxLength": 128 },
+        "scannerUid": { "type": "string", "maxLength": 128 },
+        "encryptedAuthBundle": { "type": "string", "maxLength": 16000 }
+      },
+      "required": ["sessionId", "pairCode", "pollSecretHash", "publicKey", "status", "createdAtMs", "expiresAtMs", "pcDevice"]
+    },
+    "QrPairCode": {
+      "title": "QrPairCode",
+      "description": "Short-lived 6-character pair code index resolving to a QrLoginSession ID",
+      "type": "object",
+      "properties": {
+        "pairCode": { "type": "string", "maxLength": 16 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "expiresAtMs": { "type": "number" }
+      },
+      "required": ["pairCode", "sessionId", "expiresAtMs"]
+    },
+    "PaymentOrder": {
+      "title": "PaymentOrder",
+      "description": "SePay VietQR payment orders and VIP package upgrade records with admin-configurable per-order amounts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "orderCode": { "type": "string", "maxLength": 64 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 256 },
+        "userName": { "type": "string", "maxLength": 128 },
+        "packageId": { "type": "string", "maxLength": 64 },
+        "packageName": { "type": "string", "maxLength": 140 },
+        "orderType": { "type": "string", "enum": ["vip_package", "custom_order"] },
+        "amountVnd": { "type": "number" },
+        "currency": { "type": "string", "enum": ["VND"] },
+        "status": { "type": "string", "enum": ["pending", "paid", "underpaid", "cancelled"] },
+        "description": { "type": "string", "maxLength": 256 },
+        "customAmountConfiguredByAdmin": { "type": "boolean" },
+        "durationDays": { "type": "number" },
+        "sepayTransactionId": { "type": "string", "maxLength": 64 },
+        "sepayReferenceCode": { "type": "string", "maxLength": 64 },
+        "sepayGateway": { "type": "string", "maxLength": 64 },
+        "paidAmountVnd": { "type": "number" },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "adminNote": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "orderCode", "uid", "userName", "packageName", "orderType", "amountVnd", "currency", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles and credentials"
+    },
+    "/users/{userId}/security/{docId}": {
+      "schema": { "$ref": "#/entities/UserSecurityTotp" },
+      "description": "Owner-only isolated 2FA TOTP secrets and recovery codes"
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/UserVerifiedDevice" },
+      "description": "Verified and trusted login devices managed by the account owner"
+    },
+    "/verifiedIdentifiers/{identifierId}": {
+      "schema": { "$ref": "#/entities/VerifiedIdentifier" },
+      "description": "Immutable exclusive uniqueness lock for verified emails, phone numbers, and citizen IDs"
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Trusted admin UID registry for security rule validation"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Health news, educational posts, and articles"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Notices and alerts"
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Healthcare services directory"
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Citizen appointment bookings"
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Citizen feedback and inquiries"
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Healthcare station employee task assignments"
+    },
+    "/workSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/WorkSchedule" },
+      "description": "Duty roster and schedules"
+    },
+    "/businessTrips/{tripId}": {
+      "schema": { "$ref": "#/entities/BusinessTrip" },
+      "description": "Staff business trips, conferences, and off-site missions"
+    },
+    "/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/DocumentItem" },
+      "description": "Official documents and legal guidelines"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "System audit trail"
+    },
+    "/systemSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Station branding and system settings"
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupItem" },
+      "description": "System database backups"
+    },
+    "/backups/{backupId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/BackupChunk" },
+      "description": "Chunked payload parts for large Cloud Firestore backups"
+    },
+    "/targetedNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/TargetedNotification" },
+      "description": "Direct and broadcast notifications"
+    },
+    "/siteStats/{statId}": {
+      "schema": { "$ref": "#/entities/SiteStats" },
+      "description": "Portal visitor statistics"
+    },
+    "/onlinePresence/{sessionId}": {
+      "schema": { "$ref": "#/entities/OnlinePresence" },
+      "description": "Active visitor heartbeats"
+    },
+    "/pushSubscriptions/{deviceId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Device Web Push subscriptions"
+    },
+    "/nearbyFacilities/{facilityId}": {
+      "schema": { "$ref": "#/entities/NearbyFacility" },
+      "description": "Detailed nearby healthcare facilities directory"
+    },
+    "/rescueSignals/{signalId}": {
+      "schema": { "$ref": "#/entities/RescueSignal" },
+      "description": "Public real-time SOS rescue signals and live locations"
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/StationEvent" },
+      "description": "Station events, holidays, automatic notifications, and confetti celebration schedules"
+    },
+    "/referralCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Two-tier (Super Admin and Admin) referral codes and links for Admin and Cán bộ Y tế registration"
+    },
+    "/userReferralLinks/{codeId}": {
+      "schema": { "$ref": "#/entities/UserReferralLink" },
+      "description": "Personal referral code lookup registry for all signed-in users"
+    },
+    "/referralTracking/{referredUid}": {
+      "schema": { "$ref": "#/entities/ReferralTracking" },
+      "description": "3-step verification tracking and +1000 EXP reward state per referred user"
+    },
+    "/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily semi-automatic personnel attendance records (co_quan, truc, ra_truc, nghi)"
+    },
+    "/storeItems/{itemId}": {
+      "schema": { "$ref": "#/entities/StoreItem" },
+      "description": "EXP reward store items managed by Admin and Super Admin"
+    },
+    "/storeOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/StoreOrder" },
+      "description": "EXP store redemption orders"
+    },
+    "/serviceRatings/{ratingId}": {
+      "schema": { "$ref": "#/entities/ServiceRating" },
+      "description": "Citizen 5-star experience & healthcare service ratings"
+    },
+    "/legacyUserSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/LegacyUserSnapshot" },
+      "description": "Staged user snapshots for post-migration email owner reconciliation"
+    },
+    "/userMigrationClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/UserMigrationClaim" },
+      "description": "User confirmation and Admin adjustment requests after Firebase migration"
+    },
+    "/epidemicCases/{caseId}": {
+      "schema": { "$ref": "#/entities/EpidemicCase" },
+      "description": "Epidemic case locations and containment zone radii managed by medical staff and admins"
+    },
+    "/qrLoginSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/QrLoginSession" },
+      "description": "Cross-device QR login sessions shared across serverless instances with ECDH-encrypted handoff bundles"
+    },
+    "/qrPairCodes/{pairCode}": {
+      "schema": { "$ref": "#/entities/QrPairCode" },
+      "description": "Short-lived 6-character QR pair code lookup registry"
+    },
+    "/paymentOrders/{orderCode}": {
+      "schema": { "$ref": "#/entities/PaymentOrder" },
+      "description": "SePay VietQR payment orders and VIP upgrade records"
+    }
+  }
+}

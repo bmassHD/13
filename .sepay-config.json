@@ -1,0 +1,33 @@
+{
+  "enabled": true,
+  "bankCode": "MBBank",
+  "bankName": "MB Bank (Ngân hàng Quân Đội)",
+  "accountNumber": "00010302003",
+  "accountHolder": "SON LY HONG DUC",
+  "subAccount": "",
+  "orderPrefix": "TYT",
+  "orderSuffixMinLength": 2,
+  "orderSuffixMaxLength": 8,
+  "orderSuffixType": "integer",
+  "webhookUrl": "https://tyt.slhd.id.vn/hooks/sepay-payment",
+  "qrTemplate": "compact",
+  "packages": [
+    {
+      "id": "account_verify",
+      "name": "Xác Minh Tài Khoản Chính Thức (Verified)",
+      "subtitle": "Cấp trạng thái Tick Xanh Verified chính thức cho tài khoản Cá nhân hoặc Doanh nghiệp / Tổ chức",
+      "priceVnd": 50000,
+      "durationDays": 365,
+      "badgeText": "Tick Xanh Verified",
+      "isPopular": true,
+      "isActive": true,
+      "features": [
+        "Chứng minh là người thật đã được xác minh (hiển thị huy hiệu Tick Xanh Verified trên hồ sơ và toàn hệ thống)"
+      ]
+    }
+  ],
+  "authType": "api_key",
+  "apiKey": "iaiQa9fwpK@V6Kk",
+  "hmacSecret": "",
+  "updatedAt": "2026-11-26T16:08:14.333Z"
+}

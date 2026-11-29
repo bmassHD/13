@@ -1,0 +1,358 @@
+import { auth } from '../firebase/config';
+import type {
+  PaymentOrder,
+  SepayAdminConfig,
+  SepayAuthType,
+  SepayBankTemplate,
+  SepayPublicConfig,
+  SepayWebhookLog,
+  VipPackageConfig,
+  VipStatusInfo,
+} from '../types';
+
+export function formatVnd(amount: number): string {
+  return `${Math.max(0, Math.round(Number(amount) || 0)).toLocaleString('vi-VN')} đ`;
+}
+
+export function normalizeSepayQrTemplate(raw: unknown): SepayBankTemplate {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'qronly' || val === 'qr_only') return 'qronly';
+  if (val === 'standee' || val === 'print') return 'standee';
+  if (val === 'default' || val === 'standard') return 'default';
+  if (val === 'compact' || val === 'compact2') return 'compact';
+  return 'compact';
+}
+
+export function buildClientSepayQrUrl(params: {
+  bankCode: string;
+  accountNumber: string;
+  subAccount?: string;
+  amountVnd: number;
+  orderCode: string;
+  qrTemplate?: SepayBankTemplate | string;
+}): string {
+  const effectiveAcc = String(params.subAccount || params.accountNumber || '').trim();
+  const acc = encodeURIComponent(effectiveAcc);
+  const bank = encodeURIComponent(String(params.bankCode || 'MBBank').trim());
+  const amount = Math.max(0, Math.round(Number(params.amountVnd) || 0));
+  const des = encodeURIComponent(String(params.orderCode || '').trim());
+  const template = normalizeSepayQrTemplate(params.qrTemplate);
+  const base = `https://qr.sepay.vn/img?acc=${acc}&bank=${bank}&amount=${amount}&des=${des}`;
+  return template === 'default' ? base : `${base}&template=${encodeURIComponent(template)}`;
+}
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function parseJsonResponse<T>(resp: Response): Promise<T> {
+  const data = (await resp.json().catch(() => ({}))) as any;
+  if (!resp.ok || data?.ok === false) {
+    throw new Error(data?.error || data?.message || `Lỗi máy chủ (HTTP ${resp.status}).`);
+  }
+  return data as T;
+}
+
+export async function fetchPublicSepayConfig(): Promise<SepayPublicConfig> {
+  const resp = await fetch('/api/sepay/public-config', { cache: 'no-store' });
+  const data = await parseJsonResponse<{ ok: true; config: SepayPublicConfig }>(resp);
+  return data.config;
+}
+
+export async function fetchMyVipStatus(): Promise<VipStatusInfo> {
+  if (!auth.currentUser) {
+    return { isVip: false, source: 'none' };
+  }
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/my-vip-status', {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  const data = await parseJsonResponse<{ ok: true; vipStatus: VipStatusInfo }>(resp);
+  return data.vipStatus;
+}
+
+export async function fetchMyPaymentOrders(): Promise<{
+  orders: PaymentOrder[];
+  vipStatus: VipStatusInfo;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/orders', {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  return parseJsonResponse<{ ok: true; orders: PaymentOrder[]; vipStatus: VipStatusInfo }>(resp);
+}
+
+export async function createVipPaymentOrder(params: {
+  packageId: string;
+  userName?: string;
+}): Promise<{ order: PaymentOrder; config: SepayPublicConfig }> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/orders', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<{ ok: true; order: PaymentOrder; config: SepayPublicConfig }>(resp);
+}
+
+export async function pollPaymentOrderStatus(orderCode: string): Promise<{
+  order: PaymentOrder;
+  vipStatus: VipStatusInfo;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch(
+    `/api/sepay/order-status?orderCode=${encodeURIComponent(orderCode)}`,
+    {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    }
+  );
+  return parseJsonResponse<{ ok: true; order: PaymentOrder; vipStatus: VipStatusInfo }>(resp);
+}
+
+export interface SepayVipRecord {
+  uid: string;
+  userEmail?: string;
+  userName?: string;
+  isVip: boolean;
+  vipTier: string;
+  vipPackageName: string;
+  vipActivatedAt: string;
+  vipExpiresAt: string;
+  vipOrderCode?: string;
+  source: 'sepay' | 'admin';
+  updatedAt: string;
+}
+
+export async function fetchAdminSepayState(): Promise<{
+  config: SepayAdminConfig;
+  orders: PaymentOrder[];
+  webhooks: SepayWebhookLog[];
+  vips: SepayVipRecord[];
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-state', {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function saveAdminSepayConfig(payload: {
+  enabled: boolean;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  subAccount?: string;
+  orderPrefix: string;
+  orderSuffixMinLength?: number;
+  orderSuffixMaxLength?: number;
+  orderSuffixType?: 'integer';
+  webhookUrl: string;
+  qrTemplate: SepayBankTemplate;
+  authType: SepayAuthType;
+  apiKey?: string;
+  hmacSecret?: string;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  clearApiKey?: boolean;
+  clearHmacSecret?: boolean;
+  clearOauthClientSecret?: boolean;
+  packages: VipPackageConfig[];
+}): Promise<SepayAdminConfig> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-config', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonResponse<{ ok: true; config: SepayAdminConfig }>(resp);
+  return data.config;
+}
+
+export async function createAdminCustomPaymentOrder(payload: {
+  uid: string;
+  userName: string;
+  userEmail?: string;
+  packageId?: string;
+  packageName: string;
+  orderType: 'vip_package' | 'custom_order';
+  amountVnd: number;
+  durationDays?: number;
+  description?: string;
+  adminNote?: string;
+  orderCode?: string;
+}): Promise<PaymentOrder> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-orders', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonResponse<{ ok: true; order: PaymentOrder }>(resp);
+  return data.order;
+}
+
+export async function checkAdminPaymentOrder(orderCode: string): Promise<{
+  ok: true;
+  order: PaymentOrder;
+  paid: boolean;
+  matched: boolean;
+  checkedAt: string;
+  message: string;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-order-check', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ orderCode }),
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function updateAdminUserVipStatus(payload: {
+  uid: string;
+  userEmail?: string;
+  userName?: string;
+  isVip: boolean;
+  vipTier?: string;
+  vipPackageName?: string;
+  durationDays?: number;
+}): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-vip', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  await parseJsonResponse(resp);
+}
+
+export interface SepayWebhookTestResult {
+  ok: true;
+  deliveryMode: 'internal' | 'http_url';
+  method: 'POST';
+  targetUrl: string;
+  targetHost: string;
+  statusCode: number;
+  statusText: string;
+  durationMs: number;
+  authTypeUsed: string;
+  redirectLocation: string | null;
+  diagnosticHint: string | null;
+  testedAt: string;
+  testedAtVn: string;
+  transactionId: number;
+  requestHeaders: Record<string, string>;
+  webhookPayload: Record<string, any>;
+  webhookResponse: Record<string, any>;
+}
+
+export async function runAdminSepayWebhookTest(payload?: {
+  deliveryMode?: 'internal' | 'http_url';
+  targetUrl?: string;
+  orderCode?: string;
+  gateway?: string;
+  accountNumber?: string;
+  subAccount?: string | null;
+  code?: string | null;
+  content?: string;
+  description?: string;
+  transferType?: 'in' | 'out';
+  transferAmount?: number;
+  referenceCode?: string;
+  accumulated?: number;
+  transactionId?: number;
+}): Promise<SepayWebhookTestResult> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-test-webhook', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload || {}),
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function deleteMyPaymentOrder(orderCode: string): Promise<{
+  ok: true;
+  deletedOrderCode: string;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/order-delete', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ orderCode }),
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function deleteAdminPaymentOrder(orderCode: string): Promise<{
+  ok: true;
+  deletedOrderCode: string;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-order-delete', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ orderCode }),
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function deleteAdminWebhookLog(params: {
+  id?: string;
+  clearAll?: boolean;
+}): Promise<{
+  ok: true;
+  deletedId?: string;
+  clearedAll?: boolean;
+  remainingCount: number;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-webhook-delete', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function adminMarkOrderPaid(orderCode: string, adminNote?: string): Promise<PaymentOrder> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-order-mark-paid', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ orderCode, adminNote }),
+  });
+  const data = await parseJsonResponse<{ ok: true; order: PaymentOrder }>(resp);
+  return data.order;
+}
+
+export async function runAdminSepaySandboxSuccess(orderCode: string): Promise<{
+  ok: true;
+  sandbox: true;
+  order: PaymentOrder;
+  vipStatus: VipStatusInfo;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/demo-simulate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ orderCode }),
+  });
+  return parseJsonResponse(resp);
+}

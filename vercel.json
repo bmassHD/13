@@ -1,0 +1,95 @@
+{
+  "buildCommand": "vite build",
+  "outputDirectory": "dist",
+  "framework": "vite",
+  "functions": {
+    "api/citizen-lookup.ts": {
+      "includeFiles": "src/data/data.json"
+    },
+    "api/**/*.ts": {
+      "includeFiles": "firebase-applet-config.json"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/hooks/:path*",
+      "destination": "/api/sepay/webhook-hook"
+    },
+    {
+      "source": "/api/hooks/:path*",
+      "destination": "/api/sepay/webhook-hook"
+    },
+    {
+      "source": "/webhooks/:path*",
+      "destination": "/api/sepay/webhook-hook"
+    },
+    {
+      "source": "/oauth/token",
+      "destination": "/api/sepay/oauth-token"
+    },
+    {
+      "source": "/api/health-news-rss",
+      "destination": "/api/tools/health-news-rss"
+    },
+    {
+      "source": "/api/diagnostics",
+      "destination": "/api/tools/diagnostics"
+    },
+    {
+      "source": "/api/image-proxy",
+      "destination": "/api/tools/image-proxy"
+    },
+    {
+      "source": "/api/file-proxy",
+      "destination": "/api/tools/file-proxy"
+    },
+    {
+      "source": "/api/facebook-preview",
+      "destination": "/api/tools/facebook-preview"
+    },
+    {
+      "source": "/api/app-metadata",
+      "destination": "/api/tools/app-metadata"
+    },
+    {
+      "source": "/((?!api/|hooks/|webhooks/|oauth/).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(seoapp\\.jpg|seoapp\\.png|iconapp\\.png)",
+      "headers": [
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
+        }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Access-Control-Allow-Credentials",
+          "value": "true"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "key": "Access-Control-Allow-Methods",
+          "value": "GET,OPTIONS,PATCH,DELETE,POST,PUT"
+        },
+        {
+          "key": "Access-Control-Allow-Headers",
+          "value": "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, X-SePay-Signature, X-SePay-Timestamp"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+.aistudio
+.git
+.github
+*.log
+.DS_Store
+.vapid-keys.json
+.push-subscriptions.json
+.biometric-master.key
+.biometric-credentials.json
