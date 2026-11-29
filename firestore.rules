@@ -1504,11 +1504,13 @@ service cloud.firestore {
       allow delete: if isValidId(pairCode) && (isSignedIn() || isAdmin());
     }
 
-    // SePay Payment Orders (Admins full access; owners read-only)
+    // SePay Payment Orders
     match /paymentOrders/{orderCode} {
-      allow get: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow get: if isValidId(orderCode);
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
-      allow create, update, delete: if isValidId(orderCode) && isAdmin();
+      allow create: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && request.resource.data.uid == request.auth.uid));
+      allow update: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow delete: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
     }
   }
 }

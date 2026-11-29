@@ -1,4 +1,14 @@
-import { auth } from '../firebase/config';
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  setDoc,
+  where,
+  deleteDoc,
+  orderBy,
+} from 'firebase/firestore';
+import { auth, db } from '../firebase/config';
 import type {
   PaymentOrder,
   SepayAdminConfig,
@@ -84,13 +94,73 @@ export async function fetchMyPaymentOrders(): Promise<{
   orders: PaymentOrder[];
   vipStatus: VipStatusInfo;
 }> {
-  const headers = await getAuthHeaders();
-  const resp = await fetch('/api/sepay/orders', {
-    method: 'GET',
-    headers,
-    cache: 'no-store',
+  let backendOrders: PaymentOrder[] = [];
+  let vipStatus: VipStatusInfo = { isVip: false, source: 'none' };
+
+  try {
+    const headers = await getAuthHeaders();
+    const resp = await fetch('/api/sepay/orders', {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const data = await parseJsonResponse<{ ok: true; orders: PaymentOrder[]; vipStatus: VipStatusInfo }>(resp);
+    backendOrders = data.orders || [];
+    vipStatus = data.vipStatus || vipStatus;
+  } catch (err) {
+    // Non-fatal, fallback to Firestore and cache
+  }
+
+  // Fetch persistent orders from Firestore
+  let firestoreOrders: PaymentOrder[] = [];
+  if (auth.currentUser) {
+    try {
+      const q = query(
+        collection(db, 'paymentOrders'),
+        where('uid', '==', auth.currentUser.uid)
+      );
+      const snap = await getDocs(q);
+      firestoreOrders = snap.docs.map(d => d.data() as PaymentOrder);
+    } catch (fsErr) {
+      console.warn('Firestore getDocs paymentOrders warning:', fsErr);
+    }
+  }
+
+  // Also check local cache
+  let cachedOrders: PaymentOrder[] = [];
+  try {
+    const cached = localStorage.getItem('tyt_sepay_orders_cache');
+    if (cached) {
+      cachedOrders = JSON.parse(cached) as PaymentOrder[];
+    }
+  } catch {}
+
+  // Merge all sources by orderCode, prioritizing paid status and newest updates
+  const orderMap = new Map<string, PaymentOrder>();
+  for (const o of [...cachedOrders, ...firestoreOrders, ...backendOrders]) {
+    if (!o || !o.orderCode) continue;
+    const existing = orderMap.get(o.orderCode);
+    if (!existing) {
+      orderMap.set(o.orderCode, o);
+    } else {
+      // Prioritize 'paid' status over pending
+      if (o.status === 'paid' && existing.status !== 'paid') {
+        orderMap.set(o.orderCode, { ...existing, ...o });
+      } else {
+        orderMap.set(o.orderCode, { ...o, ...existing });
+      }
+    }
+  }
+
+  const mergedOrders = Array.from(orderMap.values()).sort((a, b) => {
+    return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
   });
-  return parseJsonResponse<{ ok: true; orders: PaymentOrder[]; vipStatus: VipStatusInfo }>(resp);
+
+  try {
+    localStorage.setItem('tyt_sepay_orders_cache', JSON.stringify(mergedOrders));
+  } catch {}
+
+  return { orders: mergedOrders, vipStatus };
 }
 
 export async function createVipPaymentOrder(params: {
@@ -103,7 +173,26 @@ export async function createVipPaymentOrder(params: {
     headers,
     body: JSON.stringify(params),
   });
-  return parseJsonResponse<{ ok: true; order: PaymentOrder; config: SepayPublicConfig }>(resp);
+  const data = await parseJsonResponse<{ ok: true; order: PaymentOrder; config: SepayPublicConfig }>(resp);
+  if (data?.order) {
+    // 1. Immediately persist to Firestore
+    try {
+      await setDoc(doc(db, 'paymentOrders', data.order.orderCode), {
+        ...data.order,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+    } catch (fsErr) {
+      console.warn('Firestore setDoc paymentOrders error:', fsErr);
+    }
+    // 2. Persist to localStorage
+    try {
+      const cached = localStorage.getItem('tyt_sepay_orders_cache');
+      const existing = cached ? (JSON.parse(cached) as PaymentOrder[]) : [];
+      const updated = [data.order, ...existing.filter(o => o.orderCode !== data.order.orderCode)];
+      localStorage.setItem('tyt_sepay_orders_cache', JSON.stringify(updated));
+    } catch {}
+  }
+  return data;
 }
 
 export async function pollPaymentOrderStatus(orderCode: string): Promise<{
@@ -119,7 +208,25 @@ export async function pollPaymentOrderStatus(orderCode: string): Promise<{
       cache: 'no-store',
     }
   );
-  return parseJsonResponse<{ ok: true; order: PaymentOrder; vipStatus: VipStatusInfo }>(resp);
+  const data = await parseJsonResponse<{ ok: true; order: PaymentOrder; vipStatus: VipStatusInfo }>(resp);
+  if (data?.order) {
+    try {
+      // Sync status to Firestore
+      await setDoc(doc(db, 'paymentOrders', data.order.orderCode), {
+        ...data.order,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+
+      // Update local storage
+      const cached = localStorage.getItem('tyt_sepay_orders_cache');
+      if (cached) {
+        const existing = JSON.parse(cached) as PaymentOrder[];
+        const updated = existing.map(o => (o.orderCode === data.order.orderCode ? data.order : o));
+        localStorage.setItem('tyt_sepay_orders_cache', JSON.stringify(updated));
+      }
+    } catch {}
+  }
+  return data;
 }
 
 export interface SepayVipRecord {
@@ -148,7 +255,34 @@ export async function fetchAdminSepayState(): Promise<{
     headers,
     cache: 'no-store',
   });
-  return parseJsonResponse(resp);
+  const data = await parseJsonResponse<{
+    ok: true;
+    config: SepayAdminConfig;
+    orders: PaymentOrder[];
+    webhooks: SepayWebhookLog[];
+    vips: SepayVipRecord[];
+  }>(resp);
+
+  // Merge Firestore paymentOrders to guarantee admin sees all orders even across server restarts
+  try {
+    const snap = await getDocs(collection(db, 'paymentOrders'));
+    const firestoreOrders = snap.docs.map(d => d.data() as PaymentOrder);
+    const orderMap = new Map<string, PaymentOrder>();
+    for (const ord of [...(data.orders || []), ...firestoreOrders]) {
+      if (!ord || !ord.orderCode) continue;
+      const existing = orderMap.get(ord.orderCode);
+      if (!existing || (ord.status === 'paid' && existing.status !== 'paid')) {
+        orderMap.set(ord.orderCode, ord);
+      }
+    }
+    data.orders = Array.from(orderMap.values()).sort((a, b) =>
+      new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+  } catch (fsErr) {
+    console.warn('Admin Firestore merge warning:', fsErr);
+  }
+
+  return data;
 }
 
 export async function saveAdminSepayConfig(payload: {
@@ -204,6 +338,14 @@ export async function createAdminCustomPaymentOrder(payload: {
     body: JSON.stringify(payload),
   });
   const data = await parseJsonResponse<{ ok: true; order: PaymentOrder }>(resp);
+  if (data?.order) {
+    try {
+      await setDoc(doc(db, 'paymentOrders', data.order.orderCode), {
+        ...data.order,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+    } catch {}
+  }
   return data.order;
 }
 
@@ -221,7 +363,23 @@ export async function checkAdminPaymentOrder(orderCode: string): Promise<{
     headers,
     body: JSON.stringify({ orderCode }),
   });
-  return parseJsonResponse(resp);
+  const data = await parseJsonResponse<{
+    ok: true;
+    order: PaymentOrder;
+    paid: boolean;
+    matched: boolean;
+    checkedAt: string;
+    message: string;
+  }>(resp);
+  if (data?.order) {
+    try {
+      await setDoc(doc(db, 'paymentOrders', data.order.orderCode), {
+        ...data.order,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+    } catch {}
+  }
+  return data;
 }
 
 export async function updateAdminUserVipStatus(payload: {
@@ -297,7 +455,16 @@ export async function deleteMyPaymentOrder(orderCode: string): Promise<{
     headers,
     body: JSON.stringify({ orderCode }),
   });
-  return parseJsonResponse(resp);
+  const data = await parseJsonResponse<{ ok: true; deletedOrderCode: string }>(resp);
+  try {
+    await deleteDoc(doc(db, 'paymentOrders', orderCode));
+    const cached = localStorage.getItem('tyt_sepay_orders_cache');
+    if (cached) {
+      const existing = JSON.parse(cached) as PaymentOrder[];
+      localStorage.setItem('tyt_sepay_orders_cache', JSON.stringify(existing.filter(o => o.orderCode !== orderCode)));
+    }
+  } catch {}
+  return data;
 }
 
 export async function deleteAdminPaymentOrder(orderCode: string): Promise<{
@@ -310,7 +477,11 @@ export async function deleteAdminPaymentOrder(orderCode: string): Promise<{
     headers,
     body: JSON.stringify({ orderCode }),
   });
-  return parseJsonResponse(resp);
+  const data = await parseJsonResponse<{ ok: true; deletedOrderCode: string }>(resp);
+  try {
+    await deleteDoc(doc(db, 'paymentOrders', orderCode));
+  } catch {}
+  return data;
 }
 
 export async function deleteAdminWebhookLog(params: {

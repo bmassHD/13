@@ -481,7 +481,7 @@ async function handleDiagnostics(req: any, res: any) {
     status: rssStatus.status === 'connected' ? 'healthy' : 'warning',
     timestamp: new Date().toISOString(),
     totalResponseTimeMs,
-    appVersion: 'v3.0.0 (Bản Chính Thức)',
+    appVersion: 'v3.0.0 (Cập nhật: 2026-11-29 03:28)',
     platform: isVercel ? 'Vercel Serverless' : 'Node.js Express / AI Studio Dev',
     environment: vercelEnv,
     region: vercelRegion,

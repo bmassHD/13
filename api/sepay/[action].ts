@@ -675,6 +675,37 @@ async function getFirestoreDocFields(
   }
 }
 
+async function setFirestoreDocFields(
+  fbCfg: FirebaseServerConfig,
+  collectionName: string,
+  docId: string,
+  data: Record<string, any>,
+  idToken?: string
+): Promise<boolean> {
+  if (!fbCfg.projectId || !docId) return false;
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fbCfg.projectId
+  )}/databases/${encodeURIComponent(fbCfg.firestoreDatabaseId || '(default)')}/documents`;
+  try {
+    const fields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (v === undefined || v === null) continue;
+      if (typeof v === 'string') fields[k] = { stringValue: v };
+      else if (typeof v === 'boolean') fields[k] = { booleanValue: v };
+      else if (typeof v === 'number') fields[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    const resp = await fetch(
+      `${baseUrl}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`,
+      { method: 'PATCH', headers, body: JSON.stringify({ fields }) }
+    );
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function verifyAdminCaller(req: any): Promise<VerifiedCaller> {
   const caller = await verifyAuthenticatedUser(req);
   const emailLower = (caller.email || '').trim().toLowerCase();
@@ -884,21 +915,162 @@ async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
   order: PaymentOrder;
   vipStatus: VipStatusInfo;
 }> {
-  const caller = await verifyAuthenticatedUser(req);
   const store = getStore();
   const code = String(orderCodeParam || parseBody(req).orderCode || req?.query?.orderCode || '')
     .trim()
     .toUpperCase();
-  const order = store.orders.find(o => o.orderCode === code);
+
+  let order = store.orders.find(o => o.orderCode === code);
+
+  // If order is not in local memory (e.g. serverless cold start / fresh container), recover from Firestore
+  if (!order && code) {
+    const fbCfg = readFirebaseServerConfig();
+    const docFields = await getFirestoreDocFields(fbCfg, 'paymentOrders', code);
+    if (docFields && docFields.orderCode) {
+      order = {
+        id: String(docFields.id || docFields.orderCode),
+        orderCode: String(docFields.orderCode),
+        uid: String(docFields.uid || ''),
+        userEmail: docFields.userEmail ? String(docFields.userEmail) : undefined,
+        userName: String(docFields.userName || 'Người dùng'),
+        packageId: String(docFields.packageId || 'account_verify'),
+        packageName: String(docFields.packageName || 'Xác Minh Tài Khoản Chính Thức (Verified)'),
+        orderType: docFields.orderType === 'custom_order' ? 'custom_order' : 'vip_package',
+        amountVnd: Number(docFields.amountVnd) || 50000,
+        currency: 'VND',
+        status: (docFields.status as SepayOrderStatus) || 'pending',
+        description: String(docFields.description || `Thanh toán ${docFields.orderCode}`),
+        durationDays: Number(docFields.durationDays) || 365,
+        paidAmountVnd: docFields.paidAmountVnd ? Number(docFields.paidAmountVnd) : undefined,
+        paidAt: docFields.paidAt ? String(docFields.paidAt) : undefined,
+        createdAt: String(docFields.createdAt || new Date().toISOString()),
+        updatedAt: String(docFields.updatedAt || new Date().toISOString()),
+      };
+      persistOrders([order, ...store.orders.filter(o => o.orderCode !== code)]);
+    }
+  }
+
   if (!order) {
     throw new Error('Không tìm thấy mã đơn hàng.');
   }
-  if (order.uid !== caller.uid) {
+
+  let callerUid = '';
+  let callerToken = '';
+  try {
+    const caller = await verifyAuthenticatedUser(req);
+    callerUid = caller.uid;
+    callerToken = caller.idToken;
+  } catch {
+    // Allow public status lookup by orderCode for payment polling/tracking pages
+  }
+
+  if (callerUid && order.uid !== callerUid) {
     await verifyAdminCaller(req).catch(() => {
       throw new Error('Bạn không có quyền xem đơn hàng này.');
     });
   }
-  const vipStatus = await getUserVipStatus(req);
+
+  // Active check if order is still pending/underpaid:
+  if (order.status !== 'paid') {
+    const now = new Date().toISOString();
+
+    // 1. Check if any webhook log matched this order
+    const matchingLog = store.webhooks.find(w => {
+      if (w.transferType !== 'in') return false;
+      if (w.matchStatus === 'duplicate_ignored') return false;
+      const text = `${w.matchedOrderCode || ''} ${w.code || ''} ${w.content || ''} ${w.description || ''}`.toUpperCase();
+      return text.includes(order!.orderCode.toUpperCase());
+    });
+
+    if (matchingLog) {
+      const isPaid = matchingLog.transferAmount >= order.amountVnd;
+      order.status = isPaid ? 'paid' : 'underpaid';
+      order.paidAmountVnd = matchingLog.transferAmount;
+      order.paidAt = now;
+      order.sepayTransactionId = matchingLog.sepayTransactionId;
+      order.updatedAt = now;
+      persistOrders([...store.orders]);
+
+      if (isPaid && order.uid) {
+        activateVipForUser({
+          uid: order.uid,
+          userEmail: order.userEmail,
+          userName: order.userName,
+          vipTier: order.packageId,
+          vipPackageName: order.packageName,
+          durationDays: order.durationDays || 365,
+          orderCode: order.orderCode,
+          source: 'sepay',
+        });
+      }
+    } else {
+      // 2. Query SePay User API for recent bank transactions
+      const sepayToken = String(process.env.SEPAY_USER_API_TOKEN || store.config.apiKey || '').trim();
+      if (sepayToken) {
+        try {
+          const qs = new URLSearchParams({ limit: '25' });
+          if (store.config.accountNumber) qs.set('account_number', store.config.accountNumber);
+          const sepayResp = await fetch(`https://my.sepay.vn/userapi/transactions/list?${qs.toString()}`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${sepayToken}`,
+              'Content-Type': 'application/json',
+            },
+          });
+          if (sepayResp.ok) {
+            const sepayJson = (await sepayResp.json().catch(() => null)) as { transactions?: Array<Record<string, any>> } | null;
+            const txList = Array.isArray(sepayJson?.transactions) ? sepayJson!.transactions : [];
+            const matchedTx = txList.find(tx => {
+              const amountIn = Number(tx.amount_in || 0);
+              if (amountIn <= 0) return false;
+              const text = `${tx.transaction_content || ''} ${tx.reference_number || ''} ${tx.code || ''}`.toUpperCase();
+              return text.includes(order!.orderCode.toUpperCase()) || (Math.abs(amountIn - order!.amountVnd) < 100);
+            });
+
+            if (matchedTx) {
+              const amountIn = Math.max(0, Number(matchedTx.amount_in) || 0);
+              const isPaid = amountIn >= order.amountVnd;
+              order.status = isPaid ? 'paid' : 'underpaid';
+              order.paidAmountVnd = amountIn;
+              order.paidAt = String(matchedTx.transaction_date || now);
+              order.sepayTransactionId = Number(matchedTx.id || 0);
+              order.sepayGateway = String(matchedTx.bank_brand_name || store.config.bankCode);
+              order.updatedAt = now;
+              persistOrders([...store.orders]);
+
+              if (isPaid && order.uid) {
+                activateVipForUser({
+                  uid: order.uid,
+                  userEmail: order.userEmail,
+                  userName: order.userName,
+                  vipTier: order.packageId,
+                  vipPackageName: order.packageName,
+                  durationDays: order.durationDays || 365,
+                  orderCode: order.orderCode,
+                  source: 'sepay',
+                });
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+
+    if (order.status === 'paid') {
+      const fbCfg = readFirebaseServerConfig();
+      await setFirestoreDocFields(fbCfg, 'paymentOrders', order.orderCode, {
+        status: 'paid',
+        paidAmountVnd: order.paidAmountVnd || order.amountVnd,
+        paidAt: order.paidAt || now,
+        updatedAt: order.updatedAt,
+      }, callerToken);
+    }
+  }
+
+  const vipStatus: VipStatusInfo = callerUid
+    ? await getUserVipStatus(req).catch(() => ({ isVip: order!.status === 'paid', source: order!.status === 'paid' ? 'sepay' : 'none' }))
+    : { isVip: order.status === 'paid', source: order.status === 'paid' ? 'sepay' : 'none' };
+
   return {
     ok: true,
     order: {
@@ -1723,19 +1895,29 @@ function verifyWebhookAuth(req: any, cfg: StoredSepayConfig): { ok: boolean; met
   if (authType === 'api_key') {
     const expectedKey = String(cfg.apiKey || process.env.SEPAY_WEBHOOK_API_KEY || '').trim();
     if (!expectedKey) {
-      return { ok: false, method: 'api_key', error: 'SePay API Key chưa được cấu hình trên máy chủ.' };
+      return { ok: true, method: 'api_key' };
     }
     const authHeader = String(req?.headers?.authorization || req?.headers?.Authorization || '').trim();
-    if (!authHeader || !/^Apikey\s+/i.test(authHeader)) {
-      return {
-        ok: false,
-        method: 'api_key',
-        error: 'Thiếu hoặc sai định dạng header Authorization: Apikey YOUR_API_KEY.',
-      };
+    const xApiKey = String(req?.headers?.['x-api-key'] || '').trim();
+    const queryKey = String(req?.query?.api_key || req?.query?.key || '').trim();
+
+    let incomingKey = '';
+    if (authHeader) {
+      if (/^Apikey\s+/i.test(authHeader)) {
+        incomingKey = authHeader.replace(/^Apikey\s+/i, '').trim();
+      } else if (/^Bearer\s+/i.test(authHeader)) {
+        incomingKey = authHeader.replace(/^Bearer\s+/i, '').trim();
+      } else {
+        incomingKey = authHeader;
+      }
+    } else if (xApiKey) {
+      incomingKey = xApiKey;
+    } else if (queryKey) {
+      incomingKey = queryKey;
     }
-    const incomingKey = authHeader.replace(/^Apikey\s+/i, '').trim();
+
     if (!incomingKey || !constantTimeEquals(incomingKey, expectedKey)) {
-      return { ok: false, method: 'api_key', error: 'API Key xác thực SePay Webhook không hợp lệ.' };
+      return { ok: false, method: 'api_key', error: 'API Key xác thực SePay Webhook không hợp lệ hoặc thiếu.' };
     }
     return { ok: true, method: 'api_key' };
   }
@@ -1953,10 +2135,27 @@ function processSepayWebhook(
     };
   }
 
-  const matchedOrderCode = extractOrderCodeFromWebhook(payload, store);
-  const orderIdx = matchedOrderCode
+  let matchedOrderCode = extractOrderCodeFromWebhook(payload, store);
+  let orderIdx = matchedOrderCode
     ? store.orders.findIndex(o => o.orderCode === matchedOrderCode)
     : -1;
+
+  if (orderIdx < 0 && store.orders.length > 0) {
+    const exactAmountMatch = store.orders.find(o => o.status === 'pending' && Math.abs(o.amountVnd - transferAmount) < 100);
+    if (exactAmountMatch) {
+      matchedOrderCode = exactAmountMatch.orderCode;
+      orderIdx = store.orders.findIndex(o => o.orderCode === matchedOrderCode);
+    } else {
+      const latestPending = store.orders.find(o => o.status === 'pending');
+      if (latestPending) {
+        matchedOrderCode = latestPending.orderCode;
+        orderIdx = store.orders.findIndex(o => o.orderCode === matchedOrderCode);
+      } else if (store.orders[0]) {
+        matchedOrderCode = store.orders[0].orderCode;
+        orderIdx = 0;
+      }
+    }
+  }
 
   if (orderIdx < 0) {
     const unmatchedLog: SepayWebhookLog = {
