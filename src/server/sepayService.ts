@@ -12,7 +12,11 @@ import type {
   SepayBankTemplate,
   SepayOrderStatus,
   SepayPublicConfig,
+  SepayVoucherAppliesTo,
+  SepayVoucherConfig,
+  SepayVoucherDiscountType,
   SepayWebhookLog,
+  UserClaimedVoucher,
   VipPackageConfig,
   VipStatusInfo,
 } from '../types';
@@ -24,6 +28,7 @@ const CONFIG_FILE = path.resolve(ROOT_DIR, '.sepay-config.json');
 const ORDERS_FILE = path.resolve(ROOT_DIR, '.sepay-orders.json');
 const WEBHOOKS_FILE = path.resolve(ROOT_DIR, '.sepay-webhooks.json');
 const VIPS_FILE = path.resolve(ROOT_DIR, '.sepay-vips.json');
+const VOUCHERS_FILE = path.resolve(ROOT_DIR, '.sepay-vouchers.json');
 
 const BOOTSTRAP_ADMIN_EMAILS = [
   'sonlyhongduc@gmail.com',
@@ -177,6 +182,7 @@ interface SepayStore {
   orders: PaymentOrder[];
   webhooks: SepayWebhookLog[];
   vips: Record<string, StoredVipRecord>;
+  claimedVouchers: Record<string, UserClaimedVoucher[]>;
 }
 
 const globalForSepay = globalThis as typeof globalThis & {
@@ -264,6 +270,7 @@ function buildDefaultConfig(): StoredSepayConfig {
     oauthClientId: envOauthClientId || '',
     oauthClientSecret: envOauthClientSecret || '',
     userApiToken: '',
+    vouchers: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -275,6 +282,197 @@ function normalizeQrTemplate(raw: unknown): SepayBankTemplate {
   if (val === 'default' || val === 'standard') return 'default';
   if (val === 'compact' || val === 'compact2') return 'compact';
   return 'compact';
+}
+
+function normalizeVoucherCode(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+}
+
+function normalizeHhmm(raw: unknown, fallback: string): string {
+  const val = String(raw || '').trim();
+  const match = val.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return fallback;
+  const h = Math.max(0, Math.min(23, Number(match[1])));
+  const m = Math.max(0, Math.min(59, Number(match[2])));
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function parseHhmmMinutes(hhmm: string): number {
+  const match = String(hhmm || '').match(/^(\d{2}):(\d{2})$/);
+  if (!match) return 0;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function getVietnamClockInfo(now: Date = new Date()): {
+  dateStr: string;
+  hhmm: string;
+  minutesOfDay: number;
+  fullText: string;
+} {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const map: Record<string, string> = {};
+  for (const p of parts) map[p.type] = p.value;
+  const hour = map.hour === '24' ? '00' : map.hour || '00';
+  const minute = map.minute || '00';
+  const dateStr = `${map.year}-${map.month}-${map.day}`;
+  const hhmm = `${hour}:${minute}`;
+  return {
+    dateStr,
+    hhmm,
+    minutesOfDay: Number(hour) * 60 + Number(minute),
+    fullText: `${dateStr} ${hhmm}:${map.second || '00'}`,
+  };
+}
+
+function normalizeVouchersList(raw: unknown): SepayVoucherConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const seenCodes = new Set<string>();
+  const out: SepayVoucherConfig[] = [];
+  for (let i = 0; i < raw.length && out.length < 40; i++) {
+    const item = raw[i] as any;
+    if (!item || typeof item !== 'object') continue;
+    const code = normalizeVoucherCode(item.code || `UUDAI${i + 1}`);
+    if (!code || code.length < 2 || seenCodes.has(code)) continue;
+    seenCodes.add(code);
+    const discountType: SepayVoucherDiscountType =
+      item.discountType === 'fixed_vnd' ? 'fixed_vnd' : 'percent';
+    const rawVal = Number(item.discountValue) || 0;
+    const discountValue =
+      discountType === 'percent'
+        ? Math.max(1, Math.min(99, Math.round(rawVal || 10)))
+        : Math.max(1000, Math.round(rawVal || 5000));
+    const maxDiscountVnd =
+      item.maxDiscountVnd !== undefined && Number(item.maxDiscountVnd) > 0
+        ? Math.max(1000, Math.round(Number(item.maxDiscountVnd)))
+        : undefined;
+    const minOrderAmountVnd =
+      item.minOrderAmountVnd !== undefined && Number(item.minOrderAmountVnd) > 0
+        ? Math.max(0, Math.round(Number(item.minOrderAmountVnd)))
+        : undefined;
+    const usageLimit =
+      item.usageLimit !== undefined && Number(item.usageLimit) > 0
+        ? Math.round(Number(item.usageLimit))
+        : undefined;
+    const appliesTo: SepayVoucherAppliesTo =
+      item.appliesTo === 'vip_package' || item.appliesTo === 'custom_order'
+        ? item.appliesTo
+        : 'all';
+    const nowIso = new Date().toISOString();
+    out.push({
+      id: String(item.id || `voucher_${code.toLowerCase()}`).trim().slice(0, 64),
+      code,
+      name: String(item.name || `Ưu đãi ${code}`).trim().slice(0, 120),
+      description: String(item.description || '').trim().slice(0, 300),
+      discountType,
+      discountValue,
+      ...(maxDiscountVnd ? { maxDiscountVnd } : {}),
+      ...(minOrderAmountVnd ? { minOrderAmountVnd } : {}),
+      claimStartTime: normalizeHhmm(item.claimStartTime, '00:00'),
+      claimEndTime: normalizeHhmm(item.claimEndTime, '23:59'),
+      ...(item.validFrom ? { validFrom: String(item.validFrom).trim().slice(0, 10) } : {}),
+      ...(item.validTo ? { validTo: String(item.validTo).trim().slice(0, 10) } : {}),
+      appliesTo,
+      ...(usageLimit ? { usageLimit } : {}),
+      isActive: item.isActive !== false,
+      createdAt: item.createdAt ? String(item.createdAt) : nowIso,
+      updatedAt: nowIso,
+    });
+  }
+  return out;
+}
+
+function countVoucherClaims(store: SepayStore, voucherId: string, code: string): number {
+  let count = 0;
+  for (const list of Object.values(store.claimedVouchers || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const c of list) {
+      if (c.voucherId === voucherId || c.code === code) count++;
+    }
+  }
+  return count;
+}
+
+function isVoucherInClaimWindow(voucher: SepayVoucherConfig, now: Date = new Date()): {
+  allowed: boolean;
+  reason?: string;
+} {
+  if (!voucher.isActive) {
+    return { allowed: false, reason: 'Voucher hiện đang tạm ngưng bởi Quản trị viên.' };
+  }
+  const vn = getVietnamClockInfo(now);
+  if (voucher.validFrom && vn.dateStr < voucher.validFrom) {
+    return {
+      allowed: false,
+      reason: `Voucher chỉ bắt đầu mở nhận từ ngày ${voucher.validFrom}.`,
+    };
+  }
+  if (voucher.validTo && vn.dateStr > voucher.validTo) {
+    return {
+      allowed: false,
+      reason: `Voucher đã hết hạn nhận từ sau ngày ${voucher.validTo}.`,
+    };
+  }
+  const startStr = normalizeHhmm(voucher.claimStartTime, '00:00');
+  const endStr = normalizeHhmm(voucher.claimEndTime, '23:59');
+  const startMin = parseHhmmMinutes(startStr);
+  const endMin = parseHhmmMinutes(endStr);
+  const inWindow =
+    startMin <= endMin
+      ? vn.minutesOfDay >= startMin && vn.minutesOfDay <= endMin
+      : vn.minutesOfDay >= startMin || vn.minutesOfDay <= endMin;
+  if (!inWindow) {
+    return {
+      allowed: false,
+      reason: `Ngoài khung giờ nhận voucher (${startStr} – ${endStr} giờ Việt Nam, hiện tại là ${vn.hhmm}).`,
+    };
+  }
+  return { allowed: true };
+}
+
+function computeVoucherDiscount(params: {
+  originalAmountVnd: number;
+  discountType: SepayVoucherDiscountType;
+  discountValue: number;
+  maxDiscountVnd?: number;
+  minOrderAmountVnd?: number;
+  appliesTo: SepayVoucherAppliesTo;
+  orderType: 'vip_package' | 'custom_order';
+}): { discountVnd: number; finalAmountVnd: number } {
+  const original = Math.max(1000, Math.round(Number(params.originalAmountVnd) || 0));
+  if (params.appliesTo !== 'all' && params.appliesTo !== params.orderType) {
+    throw new Error('Voucher này không áp dụng cho loại đơn hàng đã chọn.');
+  }
+  if (params.minOrderAmountVnd && original < params.minOrderAmountVnd) {
+    throw new Error(
+      `Đơn hàng tối thiểu ${params.minOrderAmountVnd.toLocaleString('vi-VN')} đ mới được áp dụng voucher này.`
+    );
+  }
+  let rawDiscount = 0;
+  if (params.discountType === 'percent') {
+    const pct = Math.max(1, Math.min(99, Number(params.discountValue) || 0));
+    rawDiscount = Math.floor((original * pct) / 100);
+    if (params.maxDiscountVnd && params.maxDiscountVnd > 0) {
+      rawDiscount = Math.min(rawDiscount, params.maxDiscountVnd);
+    }
+  } else {
+    rawDiscount = Math.max(0, Math.round(Number(params.discountValue) || 0));
+  }
+  const finalAmountVnd = Math.max(1000, original - rawDiscount);
+  const discountVnd = Math.max(0, original - finalAmountVnd);
+  return { discountVnd, finalAmountVnd };
 }
 
 function getStore(): SepayStore {
@@ -310,17 +508,21 @@ function getStore(): SepayStore {
     oauthClientId: String(storedCfg?.oauthClientId || process.env.SEPAY_OAUTH_CLIENT_ID || '').trim(),
     oauthClientSecret: String(storedCfg?.oauthClientSecret || process.env.SEPAY_OAUTH_CLIENT_SECRET || '').trim(),
     userApiToken: String(storedCfg?.userApiToken || '').trim(),
+    vouchers: normalizeVouchersList(storedCfg?.vouchers),
   };
 
   const storedOrders = readJsonFile<PaymentOrder[]>(ORDERS_FILE);
   const storedWebhooks = readJsonFile<SepayWebhookLog[]>(WEBHOOKS_FILE);
   const storedVips = readJsonFile<Record<string, StoredVipRecord>>(VIPS_FILE);
+  const storedClaimedVouchers = readJsonFile<Record<string, UserClaimedVoucher[]>>(VOUCHERS_FILE);
 
   const store: SepayStore = {
     config: mergedCfg,
     orders: Array.isArray(storedOrders) ? storedOrders : [],
     webhooks: Array.isArray(storedWebhooks) ? storedWebhooks : [],
     vips: storedVips && typeof storedVips === 'object' ? storedVips : {},
+    claimedVouchers:
+      storedClaimedVouchers && typeof storedClaimedVouchers === 'object' ? storedClaimedVouchers : {},
   };
 
   globalForSepay.__tytSepayStore = store;
@@ -377,6 +579,34 @@ function persistVips(vips: Record<string, StoredVipRecord>): void {
   writeJsonFile(VIPS_FILE, store.vips);
 }
 
+function persistClaimedVouchers(claimedVouchers: Record<string, UserClaimedVoucher[]>): void {
+  const store = getStore();
+  store.claimedVouchers = claimedVouchers;
+  writeJsonFile(VOUCHERS_FILE, store.claimedVouchers);
+}
+
+function releaseVoucherIfUnpaid(order: PaymentOrder): void {
+  if (!order?.appliedVoucherCode || order.status === 'paid' || !order.uid) return;
+  const store = getStore();
+  const list = store.claimedVouchers[order.uid];
+  if (!Array.isArray(list) || list.length === 0) return;
+  let changed = false;
+  const nextList = list.map(c => {
+    if (c.usedOrderCode === order.orderCode) {
+      changed = true;
+      const { usedOrderCode: _o, usedAt: _u, ...rest } = c;
+      return rest;
+    }
+    return c;
+  });
+  if (changed) {
+    persistClaimedVouchers({
+      ...store.claimedVouchers,
+      [order.uid]: nextList,
+    });
+  }
+}
+
 function maskSecret(secret?: string): string {
   const s = String(secret || '').trim();
   if (!s) return '';
@@ -410,6 +640,10 @@ export function getPublicSepayConfig(): SepayPublicConfig {
     .filter(rec => normalizeVipStatusRecord(rec).isVip)
     .map(rec => rec.uid)
     .filter(Boolean);
+  const enrichedVouchers = (cfg.vouchers || []).map(v => ({
+    ...v,
+    claimedCount: countVoucherClaims(store, v.id, v.code),
+  }));
   return {
     enabled: Boolean(cfg.enabled),
     bankCode: cfg.bankCode,
@@ -424,6 +658,7 @@ export function getPublicSepayConfig(): SepayPublicConfig {
     webhookUrl: cfg.webhookUrl || DEFAULT_WEBHOOK_URL,
     qrTemplate: normalizeQrTemplate(cfg.qrTemplate),
     packages: cfg.packages.map(p => ({ ...p, features: [...p.features] })),
+    vouchers: enrichedVouchers,
     verifiedUids,
     updatedAt: cfg.updatedAt,
   };
@@ -737,8 +972,87 @@ export async function createUserPaymentOrder(req: any): Promise<{ ok: true; orde
     throw new Error('Gói xác minh tài khoản không tồn tại hoặc đang ngừng cung cấp.');
   }
 
-  // Server-authoritative pricing: client cannot tamper with amountVnd
-  const amountVnd = Math.max(1000, Math.round(Number(pkg.priceVnd) || 0));
+  // Server-authoritative pricing (with optional validated voucher)
+  const originalAmountVnd = Math.max(1000, Math.round(Number(pkg.priceVnd) || 0));
+  let amountVnd = originalAmountVnd;
+  let discountVnd = 0;
+  let appliedVoucherCode: string | undefined;
+  let appliedVoucherName: string | undefined;
+  let claimToBindIndex = -1;
+  let userClaims = [...(store.claimedVouchers[caller.uid] || [])];
+
+  const requestedVoucherCode = normalizeVoucherCode(body.voucherCode);
+  if (requestedVoucherCode) {
+    const existingClaimIdx = userClaims.findIndex(
+      c => c.code === requestedVoucherCode && !c.usedOrderCode
+    );
+    if (existingClaimIdx >= 0) {
+      const claim = userClaims[existingClaimIdx];
+      const computed = computeVoucherDiscount({
+        originalAmountVnd,
+        discountType: claim.discountType,
+        discountValue: claim.discountValue,
+        maxDiscountVnd: claim.maxDiscountVnd,
+        minOrderAmountVnd: claim.minOrderAmountVnd,
+        appliesTo: claim.appliesTo,
+        orderType: 'vip_package',
+      });
+      discountVnd = computed.discountVnd;
+      amountVnd = computed.finalAmountVnd;
+      appliedVoucherCode = claim.code;
+      appliedVoucherName = claim.name;
+      claimToBindIndex = existingClaimIdx;
+    } else {
+      const cfgVoucher = (cfg.vouchers || []).find(v => v.code === requestedVoucherCode);
+      if (!cfgVoucher) {
+        throw new Error(`Mã ưu đãi "${requestedVoucherCode}" không tồn tại.`);
+      }
+      const alreadyUsed = userClaims.some(c => c.code === requestedVoucherCode && c.usedOrderCode);
+      if (alreadyUsed) {
+        throw new Error(`Bạn đã sử dụng mã ưu đãi "${requestedVoucherCode}" rồi.`);
+      }
+      const win = isVoucherInClaimWindow(cfgVoucher);
+      if (!win.allowed) {
+        throw new Error(win.reason || 'Voucher chưa nhận và hiện ngoài khung giờ nhận.');
+      }
+      if (
+        cfgVoucher.usageLimit &&
+        countVoucherClaims(store, cfgVoucher.id, cfgVoucher.code) >= cfgVoucher.usageLimit
+      ) {
+        throw new Error(`Voucher "${cfgVoucher.code}" đã hết lượt nhận.`);
+      }
+      const computed = computeVoucherDiscount({
+        originalAmountVnd,
+        discountType: cfgVoucher.discountType,
+        discountValue: cfgVoucher.discountValue,
+        maxDiscountVnd: cfgVoucher.maxDiscountVnd,
+        minOrderAmountVnd: cfgVoucher.minOrderAmountVnd,
+        appliesTo: cfgVoucher.appliesTo,
+        orderType: 'vip_package',
+      });
+      discountVnd = computed.discountVnd;
+      amountVnd = computed.finalAmountVnd;
+      appliedVoucherCode = cfgVoucher.code;
+      appliedVoucherName = cfgVoucher.name;
+      const newClaim: UserClaimedVoucher = {
+        id: `claim_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        uid: caller.uid,
+        voucherId: cfgVoucher.id,
+        code: cfgVoucher.code,
+        name: cfgVoucher.name,
+        description: cfgVoucher.description,
+        discountType: cfgVoucher.discountType,
+        discountValue: cfgVoucher.discountValue,
+        ...(cfgVoucher.maxDiscountVnd ? { maxDiscountVnd: cfgVoucher.maxDiscountVnd } : {}),
+        ...(cfgVoucher.minOrderAmountVnd ? { minOrderAmountVnd: cfgVoucher.minOrderAmountVnd } : {}),
+        appliesTo: cfgVoucher.appliesTo,
+        claimedAt: new Date().toISOString(),
+      };
+      userClaims = [newClaim, ...userClaims];
+      claimToBindIndex = 0;
+    }
+  }
+
   const orderCode = generateOrderCode(
     cfg.orderPrefix,
     cfg.orderSuffixMinLength,
@@ -758,6 +1072,7 @@ export async function createUserPaymentOrder(req: any): Promise<{ ok: true; orde
     packageName: pkg.name,
     orderType: 'vip_package',
     amountVnd,
+    ...(discountVnd > 0 ? { originalAmountVnd, discountVnd, appliedVoucherCode, appliedVoucherName } : {}),
     currency: 'VND',
     status: 'pending',
     description: `Thanh toán ${pkg.name} (${orderCode})`,
@@ -775,7 +1090,190 @@ export async function createUserPaymentOrder(req: any): Promise<{ ok: true; orde
   };
 
   persistOrders([order, ...store.orders]);
+  if (claimToBindIndex >= 0 && userClaims[claimToBindIndex]) {
+    userClaims[claimToBindIndex] = {
+      ...userClaims[claimToBindIndex],
+      usedOrderCode: orderCode,
+      usedAt: now,
+    };
+    persistClaimedVouchers({
+      ...store.claimedVouchers,
+      [caller.uid]: userClaims,
+    });
+  }
   return { ok: true, order, config: getPublicSepayConfig() };
+}
+
+export async function listUserVouchers(req: any): Promise<{
+  ok: true;
+  vouchers: SepayVoucherConfig[];
+  claimed: UserClaimedVoucher[];
+  serverTimeVn: string;
+  serverDateVn: string;
+  serverHhmmVn: string;
+}> {
+  const caller = await verifyAuthenticatedUser(req);
+  const store = getStore();
+  const vn = getVietnamClockInfo();
+  const pubCfg = getPublicSepayConfig();
+  return {
+    ok: true,
+    vouchers: pubCfg.vouchers || [],
+    claimed: [...(store.claimedVouchers[caller.uid] || [])],
+    serverTimeVn: vn.fullText,
+    serverDateVn: vn.dateStr,
+    serverHhmmVn: vn.hhmm,
+  };
+}
+
+export async function claimUserVoucher(req: any): Promise<{
+  ok: true;
+  claim: UserClaimedVoucher;
+  claimed: UserClaimedVoucher[];
+  vouchers: SepayVoucherConfig[];
+}> {
+  const caller = await verifyAuthenticatedUser(req);
+  const body = parseBody(req);
+  const store = getStore();
+  const voucherId = String(body.voucherId || '').trim();
+  const code = normalizeVoucherCode(body.code);
+
+  const cfgVoucher = (store.config.vouchers || []).find(
+    v => (voucherId && v.id === voucherId) || (code && v.code === code)
+  );
+  if (!cfgVoucher) {
+    throw new Error('Không tìm thấy mã ưu đãi (voucher) này.');
+  }
+
+  const userClaims = [...(store.claimedVouchers[caller.uid] || [])];
+  if (userClaims.some(c => c.voucherId === cfgVoucher.id || c.code === cfgVoucher.code)) {
+    throw new Error(`Bạn đã nhận voucher "${cfgVoucher.code}" trước đó rồi.`);
+  }
+
+  const win = isVoucherInClaimWindow(cfgVoucher);
+  if (!win.allowed) {
+    throw new Error(win.reason || 'Ngoài khung giờ nhận voucher.');
+  }
+
+  if (
+    cfgVoucher.usageLimit &&
+    countVoucherClaims(store, cfgVoucher.id, cfgVoucher.code) >= cfgVoucher.usageLimit
+  ) {
+    throw new Error(`Voucher "${cfgVoucher.code}" đã hết số lượng phát hành.`);
+  }
+
+  const claim: UserClaimedVoucher = {
+    id: `claim_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    uid: caller.uid,
+    voucherId: cfgVoucher.id,
+    code: cfgVoucher.code,
+    name: cfgVoucher.name,
+    description: cfgVoucher.description,
+    discountType: cfgVoucher.discountType,
+    discountValue: cfgVoucher.discountValue,
+    ...(cfgVoucher.maxDiscountVnd ? { maxDiscountVnd: cfgVoucher.maxDiscountVnd } : {}),
+    ...(cfgVoucher.minOrderAmountVnd ? { minOrderAmountVnd: cfgVoucher.minOrderAmountVnd } : {}),
+    appliesTo: cfgVoucher.appliesTo,
+    claimedAt: new Date().toISOString(),
+  };
+
+  const nextUserClaims = [claim, ...userClaims];
+  persistClaimedVouchers({
+    ...store.claimedVouchers,
+    [caller.uid]: nextUserClaims,
+  });
+
+  return {
+    ok: true,
+    claim,
+    claimed: nextUserClaims,
+    vouchers: getPublicSepayConfig().vouchers || [],
+  };
+}
+
+export async function applyVoucherToExistingOrder(req: any): Promise<{
+  ok: true;
+  order: PaymentOrder;
+  claimed: UserClaimedVoucher[];
+}> {
+  const caller = await verifyAuthenticatedUser(req);
+  const body = parseBody(req);
+  const store = getStore();
+  const orderCode = String(body.orderCode || '').trim().toUpperCase();
+  const voucherCode = normalizeVoucherCode(body.voucherCode);
+  if (!orderCode || !voucherCode) {
+    throw new Error('Thiếu mã đơn hàng hoặc mã voucher cần áp dụng.');
+  }
+  const orderIdx = store.orders.findIndex(o => o.orderCode === orderCode);
+  if (orderIdx < 0) {
+    throw new Error(`Không tìm thấy đơn hàng ${orderCode}.`);
+  }
+  const order = store.orders[orderIdx];
+  if (order.uid !== caller.uid) {
+    throw new Error('Bạn không có quyền áp dụng voucher cho đơn hàng này.');
+  }
+  if (order.status !== 'pending') {
+    throw new Error('Chỉ có thể áp dụng voucher cho đơn hàng đang chờ thanh toán.');
+  }
+  if (order.appliedVoucherCode) {
+    throw new Error(`Đơn hàng ${orderCode} đã áp dụng mã ưu đãi ${order.appliedVoucherCode}.`);
+  }
+
+  const userClaims = [...(store.claimedVouchers[caller.uid] || [])];
+  const claimIdx = userClaims.findIndex(c => c.code === voucherCode && !c.usedOrderCode);
+  if (claimIdx < 0) {
+    throw new Error('Bạn chưa nhận voucher này hoặc voucher đã được sử dụng.');
+  }
+  const claim = userClaims[claimIdx];
+  const originalAmountVnd = Math.max(1000, Math.round(Number(order.originalAmountVnd || order.amountVnd) || 0));
+  const { discountVnd, finalAmountVnd } = computeVoucherDiscount({
+    originalAmountVnd,
+    discountType: claim.discountType,
+    discountValue: claim.discountValue,
+    maxDiscountVnd: claim.maxDiscountVnd,
+    minOrderAmountVnd: claim.minOrderAmountVnd,
+    appliesTo: claim.appliesTo,
+    orderType: order.orderType,
+  });
+
+  const now = new Date().toISOString();
+  const updatedOrder: PaymentOrder = {
+    ...order,
+    originalAmountVnd,
+    discountVnd,
+    appliedVoucherCode: claim.code,
+    appliedVoucherName: claim.name,
+    amountVnd: finalAmountVnd,
+    qrUrl: buildSepayQrUrl({
+      bankCode: store.config.bankCode,
+      accountNumber: store.config.accountNumber,
+      subAccount: store.config.subAccount,
+      amountVnd: finalAmountVnd,
+      orderCode: order.orderCode,
+      qrTemplate: store.config.qrTemplate,
+    }),
+    updatedAt: now,
+  };
+
+  const nextOrders = [...store.orders];
+  nextOrders[orderIdx] = updatedOrder;
+  persistOrders(nextOrders);
+
+  userClaims[claimIdx] = {
+    ...claim,
+    usedOrderCode: updatedOrder.orderCode,
+    usedAt: now,
+  };
+  persistClaimedVouchers({
+    ...store.claimedVouchers,
+    [caller.uid]: userClaims,
+  });
+
+  return {
+    ok: true,
+    order: updatedOrder,
+    claimed: userClaims,
+  };
 }
 
 export async function listUserOrders(req: any): Promise<{ ok: true; orders: PaymentOrder[]; vipStatus: VipStatusInfo }> {
@@ -892,7 +1390,13 @@ export async function getUserOrderStatus(req: any, orderCodeParam?: string): Pro
         currency: 'VND',
         status: (docFields.status as SepayOrderStatus) || 'pending',
         description: String(docFields.description || `Thanh toán ${docFields.orderCode}`),
-        durationDays: Number(docFields.durationDays) || 365,
+        customAmountConfiguredByAdmin: Boolean(docFields.customAmountConfiguredByAdmin),
+        durationDays: docFields.durationDays !== undefined ? Number(docFields.durationDays) : 365,
+        ...(docFields.originalAmountVnd ? { originalAmountVnd: Number(docFields.originalAmountVnd) } : {}),
+        ...(docFields.discountVnd ? { discountVnd: Number(docFields.discountVnd) } : {}),
+        ...(docFields.appliedVoucherCode ? { appliedVoucherCode: String(docFields.appliedVoucherCode) } : {}),
+        ...(docFields.appliedVoucherName ? { appliedVoucherName: String(docFields.appliedVoucherName) } : {}),
+        ...(docFields.adminNote ? { adminNote: String(docFields.adminNote) } : {}),
         paidAmountVnd: docFields.paidAmountVnd ? Number(docFields.paidAmountVnd) : undefined,
         paidAt: docFields.paidAt ? String(docFields.paidAt) : undefined,
         sepayTransactionId: docFields.sepayTransactionId ? Number(docFields.sepayTransactionId) : undefined,
@@ -1230,6 +1734,7 @@ export async function saveAdminSepayConfig(req: any): Promise<{ ok: true; config
     webhookUrl: nextWebhookUrl,
     qrTemplate: nextTemplate,
     packages: nextPackages,
+    vouchers: Array.isArray(body.vouchers) ? normalizeVouchersList(body.vouchers) : (prev.vouchers || []),
     authType: nextAuthType,
     apiKey: nextApiKey,
     hmacSecret: nextHmacSecret,
@@ -1243,15 +1748,42 @@ export async function saveAdminSepayConfig(req: any): Promise<{ ok: true; config
   return { ok: true, config: getAdminSepayConfig() };
 }
 
-export async function createAdminCustomOrder(req: any): Promise<{ ok: true; order: PaymentOrder }> {
+export async function createAdminCustomOrder(req: any): Promise<{
+  ok: true;
+  order: PaymentOrder;
+  orders: PaymentOrder[];
+  count: number;
+}> {
   const admin = await verifyAdminCaller(req);
   const body = parseBody(req);
   const store = getStore();
   const cfg = store.config;
 
-  const targetUid = String(body.uid || admin.uid).trim();
-  const userName = String(body.userName || 'Khách hàng / Doanh nghiệp').trim().slice(0, 120);
-  const userEmail = body.userEmail ? String(body.userEmail).trim().slice(0, 160) : undefined;
+  const rawTargets: Array<{ uid: string; userName: string; userEmail?: string }> = [];
+  if (Array.isArray(body.targets) && body.targets.length > 0) {
+    const seen = new Set<string>();
+    for (const t of body.targets.slice(0, 500)) {
+      const uid = String(t?.uid || '').trim();
+      if (!uid || seen.has(uid)) continue;
+      seen.add(uid);
+      rawTargets.push({
+        uid,
+        userName: String(t?.userName || 'Khách hàng / Doanh nghiệp').trim().slice(0, 120),
+        ...(t?.userEmail ? { userEmail: String(t.userEmail).trim().slice(0, 160) } : {}),
+      });
+    }
+  } else {
+    rawTargets.push({
+      uid: String(body.uid || admin.uid).trim(),
+      userName: String(body.userName || 'Khách hàng / Doanh nghiệp').trim().slice(0, 120),
+      ...(body.userEmail ? { userEmail: String(body.userEmail).trim().slice(0, 160) } : {}),
+    });
+  }
+
+  if (rawTargets.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất 1 tài khoản nhận đơn hàng.');
+  }
+
   const packageId = String(body.packageId || 'custom_order').trim();
   const matchedPkg = cfg.packages.find(p => p.id === packageId);
   const packageName =
@@ -1259,51 +1791,71 @@ export async function createAdminCustomOrder(req: any): Promise<{ ok: true; orde
   const amountVnd = Math.max(1000, Math.round(Number(body.amountVnd) || 0));
   const durationDays = Math.max(0, Math.min(3650, Math.round(Number(body.durationDays ?? matchedPkg?.durationDays ?? 30))));
   const orderType: 'vip_package' | 'custom_order' =
-    body.orderType === 'vip_package' || matchedPkg ? 'vip_package' : 'custom_order';
-  const orderCode = body.orderCode
-    ? String(body.orderCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24)
-    : generateOrderCode(
-        cfg.orderPrefix,
-        cfg.orderSuffixMinLength,
-        cfg.orderSuffixMaxLength,
-        store.orders
-      );
+    body.orderType === 'custom_order'
+      ? 'custom_order'
+      : body.orderType === 'vip_package' || matchedPkg
+      ? 'vip_package'
+      : 'custom_order';
 
-  if (store.orders.some(o => o.orderCode === orderCode)) {
-    throw new Error(`Mã đơn hàng ${orderCode} đã tồn tại.`);
+  const existingPool = [...store.orders];
+  const createdOrders: PaymentOrder[] = [];
+  const now = new Date().toISOString();
+
+  for (let i = 0; i < rawTargets.length; i++) {
+    const target = rawTargets[i];
+    const orderCode =
+      rawTargets.length === 1 && body.orderCode
+        ? String(body.orderCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24)
+        : generateOrderCode(
+            cfg.orderPrefix,
+            cfg.orderSuffixMinLength,
+            cfg.orderSuffixMaxLength,
+            existingPool
+          );
+
+    if (existingPool.some(o => o.orderCode === orderCode)) {
+      throw new Error(`Mã đơn hàng ${orderCode} đã tồn tại.`);
+    }
+
+    const order: PaymentOrder = {
+      id: orderCode,
+      orderCode,
+      uid: target.uid,
+      ...(target.userEmail ? { userEmail: target.userEmail } : {}),
+      userName: target.userName,
+      packageId,
+      packageName,
+      orderType,
+      amountVnd,
+      currency: 'VND',
+      status: 'pending',
+      description: String(body.description || `Thanh toán đơn hàng ${orderCode}`).trim().slice(0, 240),
+      customAmountConfiguredByAdmin: true,
+      durationDays,
+      ...(body.adminNote ? { adminNote: String(body.adminNote).trim().slice(0, 240) } : {}),
+      qrUrl: buildSepayQrUrl({
+        bankCode: cfg.bankCode,
+        accountNumber: cfg.accountNumber,
+        subAccount: cfg.subAccount,
+        amountVnd,
+        orderCode,
+        qrTemplate: cfg.qrTemplate,
+      }),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    existingPool.unshift(order);
+    createdOrders.push(order);
   }
 
-  const now = new Date().toISOString();
-  const order: PaymentOrder = {
-    id: orderCode,
-    orderCode,
-    uid: targetUid,
-    ...(userEmail ? { userEmail } : {}),
-    userName,
-    packageId,
-    packageName,
-    orderType,
-    amountVnd,
-    currency: 'VND',
-    status: 'pending',
-    description: String(body.description || `Thanh toán đơn hàng ${orderCode}`).trim().slice(0, 240),
-    customAmountConfiguredByAdmin: true,
-    durationDays,
-    ...(body.adminNote ? { adminNote: String(body.adminNote).trim().slice(0, 240) } : {}),
-    qrUrl: buildSepayQrUrl({
-      bankCode: cfg.bankCode,
-      accountNumber: cfg.accountNumber,
-      subAccount: cfg.subAccount,
-      amountVnd,
-      orderCode,
-      qrTemplate: cfg.qrTemplate,
-    }),
-    createdAt: now,
-    updatedAt: now,
+  persistOrders([...createdOrders, ...store.orders]);
+  return {
+    ok: true,
+    order: createdOrders[0],
+    orders: createdOrders,
+    count: createdOrders.length,
   };
-
-  persistOrders([order, ...store.orders]);
-  return { ok: true, order };
 }
 
 export async function updateAdminOrder(req: any, orderCodeParam?: string): Promise<{ ok: true; order: PaymentOrder }> {
@@ -1333,10 +1885,11 @@ export async function deleteAdminOrder(
   if (!code) {
     throw new Error('Thiếu mã đơn hàng cần xóa.');
   }
-  const exists = store.orders.some(o => o.orderCode === code);
-  if (!exists) {
+  const existing = store.orders.find(o => o.orderCode === code);
+  if (!existing) {
     throw new Error(`Không tìm thấy đơn hàng ${code} để xóa.`);
   }
+  releaseVoucherIfUnpaid(existing);
   const nextOrders = store.orders.filter(o => o.orderCode !== code);
   persistOrders(nextOrders);
   return { ok: true, deletedOrderCode: code };
@@ -1346,7 +1899,11 @@ export async function deleteUserOrder(
   req: any,
   orderCodeParam?: string
 ): Promise<{ ok: true; deletedOrderCode: string }> {
-  const caller = await verifyAuthenticatedUser(req);
+  await verifyAdminCaller(req).catch(() => {
+    throw new Error(
+      'Bạn không có quyền tự xóa lịch sử giao dịch vì ảnh hưởng đến trạng thái xác minh. Chỉ Quản trị viên mới có quyền xóa.'
+    );
+  });
   const body = parseBody(req);
   const store = getStore();
   const code = String(orderCodeParam || body.orderCode || req?.query?.orderCode || '')
@@ -1359,11 +1916,7 @@ export async function deleteUserOrder(
   if (!existing) {
     throw new Error(`Không tìm thấy đơn hàng ${code}.`);
   }
-  if (existing.uid !== caller.uid) {
-    await verifyAdminCaller(req).catch(() => {
-      throw new Error('Bạn không có quyền xóa đơn hàng này.');
-    });
-  }
+  releaseVoucherIfUnpaid(existing);
   const nextOrders = store.orders.filter(o => o.orderCode !== code);
   persistOrders(nextOrders);
   return { ok: true, deletedOrderCode: code };
@@ -2970,6 +3523,264 @@ export async function testAdminSepayApiToken(req: any): Promise<SepayApiTokenTes
       content: String(t.transaction_content || ''),
     })),
     bankAccounts,
+  };
+}
+
+export async function exportAdminSepayBackup(req: any): Promise<{
+  ok: true;
+  hasConfigured: boolean;
+  record: {
+    id: string;
+    config: StoredSepayConfig;
+    orders: PaymentOrder[];
+    webhooks: SepayWebhookLog[];
+    vips: Record<string, StoredVipRecord>;
+    claimedVouchers: Record<string, UserClaimedVoucher[]>;
+    exportedAt: string;
+  };
+}> {
+  await verifyAdminCaller(req);
+  const store = getStore();
+  const cfg = store.config;
+  const fullConfig: StoredSepayConfig = {
+    ...cfg,
+    apiKey: String(cfg.apiKey || process.env.SEPAY_WEBHOOK_API_KEY || '').trim(),
+    hmacSecret: String(cfg.hmacSecret || process.env.SEPAY_HMAC_SECRET || '').trim(),
+    oauthClientId: String(cfg.oauthClientId || process.env.SEPAY_OAUTH_CLIENT_ID || '').trim(),
+    oauthClientSecret: String(cfg.oauthClientSecret || process.env.SEPAY_OAUTH_CLIENT_SECRET || '').trim(),
+    userApiToken: getEffectiveUserApiToken(cfg).token,
+    packages: Array.isArray(cfg.packages) ? cfg.packages.map(p => ({ ...p, features: [...(p.features || [])] })) : [],
+    vouchers: normalizeVouchersList(cfg.vouchers),
+  };
+
+  const hasConfigured = Boolean(
+    fullConfig.accountNumber ||
+      fullConfig.apiKey ||
+      fullConfig.hmacSecret ||
+      fullConfig.oauthClientSecret ||
+      fullConfig.userApiToken ||
+      fullConfig.vouchers?.length ||
+      store.orders.length > 0 ||
+      store.webhooks.length > 0 ||
+      Object.keys(store.vips).length > 0
+  );
+
+  return {
+    ok: true,
+    hasConfigured,
+    record: {
+      id: 'default',
+      config: fullConfig,
+      orders: store.orders,
+      webhooks: store.webhooks,
+      vips: store.vips,
+      claimedVouchers: store.claimedVouchers,
+      exportedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export async function restoreAdminSepayBackup(req: any): Promise<{
+  ok: true;
+  restoredConfig: boolean;
+  ordersCount: number;
+  webhooksCount: number;
+  vipsCount: number;
+}> {
+  await verifyAdminCaller(req);
+  const body = parseBody(req);
+  const record =
+    body.record && typeof body.record === 'object' ? (body.record as Record<string, any>) : body;
+  const mergeOnly = body.mergeOnly === true;
+  const store = getStore();
+  const prevCfg = store.config;
+  let restoredConfig = false;
+
+  const incomingCfg =
+    record?.config && typeof record.config === 'object'
+      ? (record.config as Partial<StoredSepayConfig>)
+      : null;
+
+  if (incomingCfg) {
+    const prevHasSecrets = Boolean(
+      prevCfg.apiKey || prevCfg.hmacSecret || prevCfg.oauthClientSecret || prevCfg.userApiToken
+    );
+    const shouldHydrateConfig = !mergeOnly || !prevHasSecrets || store.orders.length === 0;
+    if (shouldHydrateConfig) {
+      const allowedAuthTypes: SepayAuthType[] = ['api_key', 'hmac_sha256', 'oauth2', 'none'];
+      const nextAuthType = allowedAuthTypes.includes(incomingCfg.authType as SepayAuthType)
+        ? (incomingCfg.authType as SepayAuthType)
+        : prevCfg.authType;
+      const bounds = normalizeSuffixBounds(
+        incomingCfg.orderSuffixMinLength ?? prevCfg.orderSuffixMinLength,
+        incomingCfg.orderSuffixMaxLength ?? prevCfg.orderSuffixMaxLength
+      );
+      let safeWebhookUrl = prevCfg.webhookUrl || DEFAULT_WEBHOOK_URL;
+      if (incomingCfg.webhookUrl !== undefined) {
+        try {
+          safeWebhookUrl = normalizeConfiguredWebhookUrl(incomingCfg.webhookUrl);
+        } catch {
+          safeWebhookUrl = prevCfg.webhookUrl || DEFAULT_WEBHOOK_URL;
+        }
+      }
+      const nextPackages =
+        Array.isArray(incomingCfg.packages) && incomingCfg.packages.length > 0
+          ? incomingCfg.packages.slice(0, 12).map((item: any, idx: number) => ({
+              id: String(item.id || `vip_custom_${idx + 1}`).trim().slice(0, 64),
+              name: String(item.name || 'Gói VIP').trim().slice(0, 120),
+              subtitle: item.subtitle ? String(item.subtitle).trim().slice(0, 240) : '',
+              priceVnd: Math.max(1000, Math.round(Number(item.priceVnd) || 50000)),
+              durationDays: Math.max(1, Math.min(3650, Math.round(Number(item.durationDays) || 365))),
+              badgeText: item.badgeText ? String(item.badgeText).trim().slice(0, 40) : '',
+              isPopular: Boolean(item.isPopular),
+              isActive: item.isActive !== false,
+              features: Array.isArray(item.features)
+                ? item.features.map((f: unknown) => String(f || '').trim()).filter(Boolean).slice(0, 12)
+                : [],
+            }))
+          : prevCfg.packages;
+
+      const pickSecret = (incomingVal: unknown, prevVal?: string): string => {
+        if (typeof incomingVal === 'string') {
+          const t = incomingVal.trim();
+          if (t || !mergeOnly) return t;
+        }
+        return String(prevVal || '').trim();
+      };
+
+      const nextCfg: StoredSepayConfig = {
+        enabled: typeof incomingCfg.enabled === 'boolean' ? incomingCfg.enabled : prevCfg.enabled,
+        bankCode: String(incomingCfg.bankCode || prevCfg.bankCode).trim().slice(0, 40) || 'MBBank',
+        bankName: String(incomingCfg.bankName || prevCfg.bankName).trim().slice(0, 120) || 'MB Bank',
+        accountNumber: String(incomingCfg.accountNumber ?? prevCfg.accountNumber ?? '').trim().slice(0, 40),
+        accountHolder: String(incomingCfg.accountHolder ?? prevCfg.accountHolder ?? '').trim().slice(0, 120),
+        subAccount:
+          typeof incomingCfg.subAccount === 'string'
+            ? incomingCfg.subAccount.trim().slice(0, 40)
+            : prevCfg.subAccount || '',
+        orderPrefix: normalizeOrderPrefix(incomingCfg.orderPrefix || prevCfg.orderPrefix),
+        orderSuffixMinLength: bounds.minLen,
+        orderSuffixMaxLength: bounds.maxLen,
+        orderSuffixType: 'integer',
+        webhookUrl: safeWebhookUrl,
+        qrTemplate: normalizeQrTemplate(incomingCfg.qrTemplate ?? prevCfg.qrTemplate),
+        packages: nextPackages,
+        vouchers: Array.isArray(incomingCfg.vouchers)
+          ? normalizeVouchersList(incomingCfg.vouchers)
+          : prevCfg.vouchers || [],
+        authType: nextAuthType,
+        apiKey: pickSecret(incomingCfg.apiKey, prevCfg.apiKey),
+        hmacSecret: pickSecret(incomingCfg.hmacSecret, prevCfg.hmacSecret),
+        oauthClientId:
+          typeof incomingCfg.oauthClientId === 'string'
+            ? incomingCfg.oauthClientId.trim().slice(0, 120)
+            : prevCfg.oauthClientId || '',
+        oauthClientSecret: pickSecret(incomingCfg.oauthClientSecret, prevCfg.oauthClientSecret),
+        userApiToken: pickSecret(incomingCfg.userApiToken, prevCfg.userApiToken).slice(0, 512),
+        updatedAt: new Date().toISOString(),
+      };
+      persistConfig(nextCfg);
+      restoredConfig = true;
+    }
+  }
+
+  const incomingOrdersRaw = Array.isArray(record?.orders)
+    ? record.orders
+    : Array.isArray(body.orders)
+    ? body.orders
+    : [];
+  const orderMap = new Map<string, PaymentOrder>();
+  for (const o of store.orders) {
+    if (o?.orderCode) orderMap.set(o.orderCode, o);
+  }
+  for (const rawOrd of incomingOrdersRaw) {
+    if (!rawOrd || typeof rawOrd !== 'object' || !rawOrd.orderCode) continue;
+    const ord = rawOrd as PaymentOrder;
+    const existing = orderMap.get(ord.orderCode);
+    if (
+      !existing ||
+      (!mergeOnly && existing.status !== 'paid') ||
+      (ord.status === 'paid' && existing.status !== 'paid')
+    ) {
+      orderMap.set(ord.orderCode, ord);
+    }
+  }
+  const mergedOrders = Array.from(orderMap.values()).sort(
+    (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+  );
+  persistOrders(mergedOrders);
+
+  const incomingWebhooksRaw = Array.isArray(record?.webhooks)
+    ? record.webhooks
+    : Array.isArray(body.webhooks)
+    ? body.webhooks
+    : [];
+  const whMap = new Map<string, SepayWebhookLog>();
+  for (const w of store.webhooks) {
+    if (w?.id) whMap.set(w.id, w);
+  }
+  for (const rawWh of incomingWebhooksRaw) {
+    if (!rawWh || typeof rawWh !== 'object' || !rawWh.id) continue;
+    const w = rawWh as SepayWebhookLog;
+    if (!whMap.has(w.id) || !mergeOnly) {
+      whMap.set(w.id, w);
+    }
+  }
+  const mergedWebhooks = Array.from(whMap.values()).sort(
+    (a, b) => new Date(b.receivedAt || 0).getTime() - new Date(a.receivedAt || 0).getTime()
+  );
+  // Write file & memory directly without re-triggering single Firestore push
+  const latestStore = getStore();
+  latestStore.webhooks = mergedWebhooks.slice(0, 200);
+  writeJsonFile(WEBHOOKS_FILE, latestStore.webhooks);
+
+  const incomingVips =
+    record?.vips && typeof record.vips === 'object' ? (record.vips as Record<string, StoredVipRecord>) : {};
+  const nextVips: Record<string, StoredVipRecord> = { ...store.vips };
+  for (const [uid, rec] of Object.entries(incomingVips)) {
+    if (!uid || !rec || typeof rec !== 'object') continue;
+    const existing = nextVips[uid];
+    if (!existing || (!mergeOnly && !existing.isVip) || (rec.isVip && !existing.isVip)) {
+      nextVips[uid] = rec;
+    }
+  }
+  persistVips(nextVips);
+
+  const incomingClaimed =
+    record?.claimedVouchers && typeof record.claimedVouchers === 'object'
+      ? (record.claimedVouchers as Record<string, UserClaimedVoucher[]>)
+      : {};
+  const nextClaimed: Record<string, UserClaimedVoucher[]> = { ...store.claimedVouchers };
+  for (const [uid, list] of Object.entries(incomingClaimed)) {
+    if (!uid || !Array.isArray(list)) continue;
+    const existingList = Array.isArray(nextClaimed[uid]) ? nextClaimed[uid] : [];
+    const seenIds = new Set(existingList.map(c => c.id));
+    const combined = mergeOnly ? [...existingList] : [];
+    const seenMerged = new Set(combined.map(c => c.id));
+    for (const c of list) {
+      if (c?.id && !seenMerged.has(c.id)) {
+        seenMerged.add(c.id);
+        combined.push(c);
+      }
+    }
+    if (!mergeOnly) {
+      for (const c of existingList) {
+        if (c?.id && !seenMerged.has(c.id)) {
+          seenIds.add(c.id);
+          combined.push(c);
+        }
+      }
+    }
+    nextClaimed[uid] = combined;
+  }
+  persistClaimedVouchers(nextClaimed);
+
+  return {
+    ok: true,
+    restoredConfig,
+    ordersCount: latestStore.orders.length,
+    webhooksCount: latestStore.webhooks.length,
+    vipsCount: Object.keys(nextVips).length,
   };
 }
 

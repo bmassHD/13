@@ -44,12 +44,15 @@ import {
 } from './src/server/biometricAuthService';
 import {
   adminMarkOrderPaid,
+  applyVoucherToExistingOrder,
   checkAdminOrderPayment,
+  claimUserVoucher,
   createAdminCustomOrder,
   createUserPaymentOrder,
   deleteAdminOrder,
   deleteAdminWebhookLog,
   deleteUserOrder,
+  exportAdminSepayBackup,
   getAdminSepayState,
   getConfiguredWebhookPaths,
   getPublicSepayConfig,
@@ -57,7 +60,9 @@ import {
   getUserVipStatus,
   handleSepayOAuthToken,
   listUserOrders,
+  listUserVouchers,
   processSepayWebhook,
+  restoreAdminSepayBackup,
   saveAdminSepayConfig,
   simulateSepayDemoPayment,
   testAdminSepayApiToken,
@@ -2419,6 +2424,33 @@ Hãy trích xuất các thông tin văn bản y tế hành chính dưới dạng
     }
   });
 
+  app.get('/api/sepay/vouchers', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      return res.json(await listUserVouchers(req));
+    } catch (err) {
+      return sendSepayError(res, err);
+    }
+  });
+
+  app.post('/api/sepay/claim-voucher', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      return res.json(await claimUserVoucher(req));
+    } catch (err) {
+      return sendSepayError(res, err);
+    }
+  });
+
+  app.post('/api/sepay/apply-voucher', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      return res.json(await applyVoucherToExistingOrder(req));
+    } catch (err) {
+      return sendSepayError(res, err);
+    }
+  });
+
   app.post('/api/sepay/demo-simulate', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
@@ -2576,6 +2608,24 @@ Hãy trích xuất các thông tin văn bản y tế hành chính dưới dạng
     res.setHeader('Cache-Control', 'no-store');
     try {
       return res.json(await adminMarkOrderPaid(req));
+    } catch (err) {
+      return sendSepayError(res, err);
+    }
+  });
+
+  app.get('/api/sepay/admin-backup-export', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      return res.json(await exportAdminSepayBackup(req));
+    } catch (err) {
+      return sendSepayError(res, err);
+    }
+  });
+
+  app.post('/api/sepay/admin-backup-restore', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      return res.json(await restoreAdminSepayBackup(req));
     } catch (err) {
       return sendSepayError(res, err);
     }

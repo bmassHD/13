@@ -16,7 +16,7 @@ import {
   FileCode2,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
-import firebaseConfig from '../../../firebase-applet-config.json';
+import { firebaseConfig } from '../../firebase/config';
 
 interface DiagnosticsData {
   status: 'healthy' | 'warning' | 'error';

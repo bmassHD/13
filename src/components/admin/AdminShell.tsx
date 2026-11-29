@@ -42,6 +42,7 @@ import {
   FolderOpen,
   Trash2,
   Ticket,
+  Mail,
 } from 'lucide-react';
 import { SystemSettings } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
@@ -74,6 +75,7 @@ export type AdminSubTab =
   | 'system_control'
   | 'bhxh_api'
   | 'sepay_payment'
+  | 'gmail_templates'
   | 'ai_automation'
   | 'diagnostics'
   | 'firebase_config';
@@ -359,7 +361,15 @@ export function buildAdminNavGroups(counts?: {
           shortLabel: 'SePay & Verify',
           icon: CreditCard,
           adminOnly: true,
-          keywords: ['sepay', 'verify', 'xác minh', 'tick xanh', 'thanh toán', 'webhook', 'vietqr', 'đơn hàng', 'số tiền'],
+          keywords: ['sepay', 'verify', 'xác minh', 'tick xanh', 'thanh toán', 'webhook', 'vietqr', 'đơn hàng', 'số tiền', 'voucher'],
+        },
+        {
+          id: 'gmail_templates',
+          label: 'Thông báo Gmail & Templates',
+          shortLabel: 'Gmail Templates',
+          icon: Mail,
+          adminOnly: true,
+          keywords: ['gmail', 'email', 'template', 'mẫu thư', 'thông báo', 'xác minh', 'đăng ký', 'đăng nhập'],
         },
         {
           id: 'diagnostics',

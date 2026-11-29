@@ -483,7 +483,8 @@
         "portalAppCategories": { "type": "array", "description": "Custom categories configured by Admin for Apps Launcher alongside defaults" },
         "migrationReconciliationActive": { "type": "boolean", "description": "Prompts signed-in users to review and verify/reconcile their migrated profile after Firebase migration" },
         "migrationBannerNote": { "type": "string", "maxLength": 512 },
-        "sepayConfig": { "type": "object", "description": "Public SePay bank account, VietQR template, webhook endpoint URL, and VIP pricing configuration" },
+        "sepayConfig": { "type": "object", "description": "Public SePay bank account, VietQR template, webhook endpoint URL, VIP pricing, and voucher configuration" },
+        "gmailNotificationSettings": { "type": "object", "description": "Gmail notification template configuration for login, registration, verification, and payment events" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["stationName", "address", "hotline"]
@@ -873,6 +874,10 @@
         "packageName": { "type": "string", "maxLength": 140 },
         "orderType": { "type": "string", "enum": ["vip_package", "custom_order"] },
         "amountVnd": { "type": "number" },
+        "originalAmountVnd": { "type": "number" },
+        "discountVnd": { "type": "number" },
+        "appliedVoucherCode": { "type": "string", "maxLength": 64 },
+        "appliedVoucherName": { "type": "string", "maxLength": 140 },
         "currency": { "type": "string", "enum": ["VND"] },
         "status": { "type": "string", "enum": ["pending", "paid", "underpaid", "cancelled"] },
         "description": { "type": "string", "maxLength": 256 },
@@ -888,6 +893,45 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "orderCode", "uid", "userName", "packageName", "orderType", "amountVnd", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "SepayWebhookLog": {
+      "title": "SepayWebhookLog",
+      "description": "Incoming SePay payment webhook logs and transaction audit records",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sepayTransactionId": { "type": "number" },
+        "gateway": { "type": "string", "maxLength": 64 },
+        "transactionDate": { "type": "string", "maxLength": 64 },
+        "accountNumber": { "type": "string", "maxLength": 64 },
+        "subAccount": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 64 },
+        "content": { "type": "string", "maxLength": 1000 },
+        "transferType": { "type": "string", "enum": ["in", "out"] },
+        "transferAmount": { "type": "number" },
+        "accumulated": { "type": "number" },
+        "referenceCode": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "matchedOrderCode": { "type": "string", "maxLength": 64 },
+        "matchStatus": { "type": "string", "maxLength": 64 },
+        "authMethod": { "type": "string", "maxLength": 64 },
+        "receivedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "transferType", "transferAmount", "receivedAt"]
+    },
+    "AdminSepayState": {
+      "title": "AdminSepayState",
+      "description": "Admin-only full SePay configuration (sections 1, 2, 2.1, 3, 4, 5), API keys, VIP records, and voucher claims",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "config": { "type": "object" },
+        "vips": { "type": "object" },
+        "claimedVouchers": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "config", "updatedAt"]
     }
   },
   "firestore": {
@@ -1042,6 +1086,14 @@
     "/paymentOrders/{orderCode}": {
       "schema": { "$ref": "#/entities/PaymentOrder" },
       "description": "SePay VietQR payment orders and VIP upgrade records"
+    },
+    "/sepayWebhooks/{webhookId}": {
+      "schema": { "$ref": "#/entities/SepayWebhookLog" },
+      "description": "SePay incoming webhook transaction audit logs"
+    },
+    "/adminSepayState/{docId}": {
+      "schema": { "$ref": "#/entities/AdminSepayState" },
+      "description": "Admin-only full SePay settings, API keys, VIP registry, and voucher claims"
     }
   }
 }

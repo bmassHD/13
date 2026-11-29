@@ -18,6 +18,10 @@ import {
   exportBhxhServerConfigForBackup,
   restoreBhxhServerConfigFromBackup,
 } from './bhxhService';
+import {
+  exportSepayServerConfigForBackup,
+  restoreSepayServerConfigFromBackup,
+} from './sepayService';
 import { utf8ToBase64, base64ToUtf8 } from '../utils/base64Utils';
 
 export const AUTO_GITHUB_BACKUP_HOUR_VN = 3; // 03:00 AM giờ Việt Nam
@@ -188,6 +192,9 @@ export const BACKUP_COLLECTIONS: ReadonlyArray<{ key: string; label: string }> =
   { key: 'pushSubscriptions', label: 'Đăng ký thông báo đẩy' },
   { key: 'bhxhServerConfig', label: 'Cấu hình API BHXH (Server)' },
   { key: 'aiServerConfig', label: 'Cấu hình Agent AI (Server)' },
+  { key: 'sepayServerConfig', label: 'Cấu hình, API Key, VIP & Voucher SePay (1-5)' },
+  { key: 'paymentOrders', label: 'Lịch sử đơn hàng thanh toán SePay' },
+  { key: 'sepayWebhooks', label: 'Nhật ký SePay Webhook' },
   { key: 'auditLogs', label: 'Nhật ký kiểm toán' },
 ];
 
@@ -224,6 +231,9 @@ const RESTORABLE_COLLECTIONS = new Set<string>([
   'pushSubscriptions',
   'bhxhServerConfig',
   'aiServerConfig',
+  'sepayServerConfig',
+  'paymentOrders',
+  'sepayWebhooks',
   'auditLogs',
 ]);
 
@@ -310,6 +320,9 @@ export class BackupService {
       userDevicesCount: 0,
       bhxhServerConfigCount: 0,
       aiServerConfigCount: 0,
+      paymentOrdersCount: 0,
+      sepayWebhooksCount: 0,
+      sepayServerConfigCount: 0,
       referralCodesCount: 0,
       userReferralLinksCount: 0,
       referralTrackingCount: 0,
@@ -352,6 +365,20 @@ export class BackupService {
           stats.totalRecords = (stats.totalRecords || 0) + aiRecords.length;
         } catch (aiErr) {
           console.warn('Snapshot reading AI server config failed:', aiErr);
+          backupData[collName] = [];
+          failedCollections.push(collName);
+        }
+        continue;
+      }
+      if (collName === 'sepayServerConfig') {
+        try {
+          const sepayRecords = await exportSepayServerConfigForBackup();
+          backupData[collName] = sepayRecords;
+          collectionsIncluded.push(collName);
+          stats.sepayServerConfigCount = sepayRecords.length;
+          stats.totalRecords = (stats.totalRecords || 0) + sepayRecords.length;
+        } catch (sepayErr) {
+          console.warn('Snapshot reading SePay server config failed:', sepayErr);
           backupData[collName] = [];
           failedCollections.push(collName);
         }
@@ -445,6 +472,8 @@ export class BackupService {
         if (collName === 'legacyUserSnapshots') stats.legacyUserSnapshotsCount = count;
         if (collName === 'userMigrationClaims') stats.userMigrationClaimsCount = count;
         if (collName === 'epidemicCases') stats.epidemicCasesCount = count;
+        if (collName === 'paymentOrders') stats.paymentOrdersCount = count;
+        if (collName === 'sepayWebhooks') stats.sepayWebhooksCount = count;
       } catch (collectionErr) {
         console.warn(`Snapshot reading collection ${collName} failed:`, collectionErr);
         backupData[collName] = [];
@@ -1497,7 +1526,11 @@ export class BackupService {
           message: `Đang phục hồi "${collLabel}" (${items.length} bản ghi)...`,
         });
 
-        if (collName === 'bhxhServerConfig' || collName === 'aiServerConfig') {
+        if (
+          collName === 'bhxhServerConfig' ||
+          collName === 'aiServerConfig' ||
+          collName === 'sepayServerConfig'
+        ) {
           let serverCfgRestored = 0;
           for (let i = 0; i < items.length; i++) {
             const item = items[i];
@@ -1505,7 +1538,9 @@ export class BackupService {
               const ok =
                 collName === 'bhxhServerConfig'
                   ? await restoreBhxhServerConfigFromBackup(item)
-                  : await restoreAiServerConfigFromBackup(item);
+                  : collName === 'aiServerConfig'
+                  ? await restoreAiServerConfigFromBackup(item)
+                  : await restoreSepayServerConfigFromBackup(item);
               if (ok) {
                 restoredCount++;
                 serverCfgRestored++;
@@ -1760,6 +1795,11 @@ export class BackupService {
         processedCollections++;
         if (collRestored > 0) {
           restoredCollections.push(collName);
+          if (collName === 'paymentOrders' || collName === 'sepayWebhooks') {
+            void restoreSepayServerConfigFromBackup({
+              [collName === 'paymentOrders' ? 'orders' : 'webhooks']: items,
+            }).catch(() => {});
+          }
         }
       }
 

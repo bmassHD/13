@@ -45,6 +45,8 @@ import {
   UserVerifiedDevice,
   AuthProviderId,
   VipStatusInfo,
+  GmailNotificationEventId,
+  GmailNotificationSettings,
 } from '../types';
 import { verifyTotpToken, normalizeRecoveryCode } from '../utils/totp';
 import { normalizeVietnamPhoneToE164, isValidE164Phone } from '../utils/smsMfaUtils';
@@ -86,6 +88,12 @@ import {
 } from '../utils/firestoreQuotaGuard';
 import { getBannedUntilMs, isUserActivelyBanned } from '../utils/userBan';
 import { clearSepayOrdersCache, fetchMyVipStatus } from '../services/sepayService';
+import {
+  DEFAULT_GMAIL_NOTIFICATION_SETTINGS,
+  GMAIL_SCOPES,
+  dispatchConfiguredGmailNotification,
+  normalizeGmailNotificationSettings,
+} from '../services/gmailNotificationService';
 
 export const PRIMARY_ADMIN_EMAIL = 'sonlyhongduc@gmail.com';
 export const BOOTSTRAP_ADMIN_EMAILS = [
@@ -616,6 +624,20 @@ interface AuthContextType {
     verificationCode?: string;
     password?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  isGmailConnected: boolean;
+  gmailConnectedEmail: string;
+  gmailNotificationSettings: GmailNotificationSettings;
+  connectGmailForNotifications: () => Promise<{ email: string }>;
+  disconnectGmail: () => void;
+  sendNotificationEmailByEvent: (
+    eventId: GmailNotificationEventId,
+    variables: Record<string, string | number | undefined | null>,
+    options?: {
+      userEmail?: string;
+      overrideRecipientEmail?: string;
+      ignoreGlobalToggle?: boolean;
+    }
+  ) => Promise<{ sent: boolean; messageId?: string; recipients: string[]; reason?: string }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -656,6 +678,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const pendingBiometricDeviceMethodRef = useRef<boolean>(false);
   const [biometricEnvironment, setBiometricEnvironment] = useState<BiometricEnvironment | null>(null);
   const [biometricMeta, setBiometricMeta] = useState<LocalBiometricMeta | null>(() => getLocalBiometricMeta());
+  // Gmail OAuth accessToken kept strictly in memory (never localStorage/sessionStorage)
+  const gmailAccessTokenRef = useRef<string | null>(null);
+  const [isGmailConnected, setIsGmailConnected] = useState<boolean>(false);
+  const [gmailConnectedEmail, setGmailConnectedEmail] = useState<string>('');
+  const [gmailNotificationSettings, setGmailNotificationSettings] = useState<GmailNotificationSettings>(
+    DEFAULT_GMAIL_NOTIFICATION_SETTINGS
+  );
+  const gmailNotificationSettingsRef = useRef<GmailNotificationSettings>(DEFAULT_GMAIL_NOTIFICATION_SETTINGS);
+  const sentVerifyEmailKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    gmailNotificationSettingsRef.current = gmailNotificationSettings;
+  }, [gmailNotificationSettings]);
+
+  useEffect(() => {
+    const portalSettingsRef = doc(db, 'systemSettings', 'portal');
+    const unsub = onSnapshot(
+      portalSettingsRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as any;
+          if (data?.gmailNotificationSettings) {
+            setGmailNotificationSettings(normalizeGmailNotificationSettings(data.gmailNotificationSettings));
+            return;
+          }
+        }
+        setGmailNotificationSettings(DEFAULT_GMAIL_NOTIFICATION_SETTINGS);
+      },
+      () => {
+        // non-blocking fallback to defaults
+      }
+    );
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1059,6 +1115,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         // Also check HttpOnly Zalo session cookie in case storage was cleared
+        gmailAccessTokenRef.current = null;
+        setIsGmailConnected(false);
+        setGmailConnectedEmail('');
         setIsZaloOnlySession(false);
         setUserProfile(null);
         setTotpConfig(null);
@@ -1569,7 +1628,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     try {
-      await signInWithPopup(auth, provider);
+      const cred = await signInWithPopup(auth, provider);
+      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+      if (oauthCred?.accessToken) {
+        gmailAccessTokenRef.current = oauthCred.accessToken;
+        setIsGmailConnected(true);
+        setGmailConnectedEmail(cred.user?.email || '');
+      }
+      if (cred.user?.email) {
+        void sendNotificationEmailByEvent(
+          'login_success',
+          {
+            uid: cred.user.uid,
+            userEmail: cred.user.email,
+            userName: cred.user.displayName || cred.user.email,
+            method: 'Google OAuth',
+          },
+          { userEmail: cred.user.email }
+        );
+      }
       return 'signed_in';
     } catch (err: any) {
       if (err?.code === 'auth/multi-factor-auth-required') {
@@ -2445,7 +2522,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     remoteRevokeInProgressRef.current = false;
     await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
     try {
-      await signInWithEmailAndPassword(auth, email, pass);
+      const res = await signInWithEmailAndPassword(auth, email, pass);
+      if (res.user?.email) {
+        void sendNotificationEmailByEvent(
+          'login_success',
+          {
+            uid: res.user.uid,
+            userEmail: res.user.email,
+            userName: res.user.displayName || res.user.email,
+            method: 'Email & Mật khẩu',
+          },
+          { userEmail: res.user.email }
+        );
+      }
       return 'signed_in';
     } catch (err: any) {
       if (err?.code === 'auth/multi-factor-auth-required') {
@@ -2621,6 +2710,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.warn('Save initial profile error:', e);
     }
     setUserProfile(profile);
+    void sendNotificationEmailByEvent(
+      'register_success',
+      {
+        uid: res.user.uid,
+        userEmail: cleanEmail,
+        userName: profile.displayName,
+      },
+      { userEmail: cleanEmail }
+    );
   };
 
   const logoutInternal = useCallback(async (options?: { keepRevokedNotice?: boolean; skipInactiveWrite?: boolean }) => {
@@ -2659,6 +2757,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     zaloOnlySessionRef.current = null;
     clearStoredZaloOnlySession();
+    gmailAccessTokenRef.current = null;
+    setIsGmailConnected(false);
+    setGmailConnectedEmail('');
     setIsZaloOnlySession(false);
     setCurrentUser(null);
     setUserProfile(null);
@@ -4089,6 +4190,107 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setRemoteRevokedNotice(false);
   }, []);
 
+  const disconnectGmail = useCallback(() => {
+    gmailAccessTokenRef.current = null;
+    setIsGmailConnected(false);
+    setGmailConnectedEmail('');
+  }, []);
+
+  const connectGmailForNotifications = useCallback(async (): Promise<{ email: string }> => {
+    const provider = new GoogleAuthProvider();
+    GMAIL_SCOPES.forEach((scope) => provider.addScope(scope));
+    provider.setCustomParameters({
+      prompt: 'consent',
+      include_granted_scopes: 'true',
+    });
+
+    const activeFbUser = auth.currentUser;
+    let result;
+    if (activeFbUser && activeFbUser.providerData.some((p) => p.providerId === 'google.com')) {
+      try {
+        result = await reauthenticateWithPopup(activeFbUser, provider);
+      } catch (err: any) {
+        if (err?.code === 'auth/user-mismatch' || err?.code === 'auth/operation-not-allowed') {
+          result = await signInWithPopup(auth, provider);
+        } else {
+          throw err;
+        }
+      }
+    } else if (activeFbUser && !isZaloOnlySession) {
+      try {
+        result = await linkWithPopup(activeFbUser, provider);
+      } catch (err: any) {
+        if (err?.code === 'auth/credential-already-in-use' || err?.code === 'auth/provider-already-linked') {
+          result = await signInWithPopup(auth, provider);
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      result = await signInWithPopup(auth, provider);
+    }
+
+    const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+    const accessToken = oauthCred?.accessToken || '';
+    if (!accessToken) {
+      throw new Error('Google OAuth không trả về Access Token Gmail. Vui lòng thử lại và cấp quyền Gmail.');
+    }
+    const connectedEmail =
+      result.user?.email || activeFbUser?.email || userProfile?.email || '';
+    gmailAccessTokenRef.current = accessToken;
+    setIsGmailConnected(true);
+    setGmailConnectedEmail(connectedEmail);
+    return { email: connectedEmail };
+  }, [isZaloOnlySession, userProfile?.email]);
+
+  const sendNotificationEmailByEvent = useCallback(
+    async (
+      eventId: GmailNotificationEventId,
+      variables: Record<string, string | number | undefined | null>,
+      options?: {
+        userEmail?: string;
+        overrideRecipientEmail?: string;
+        ignoreGlobalToggle?: boolean;
+      }
+    ): Promise<{ sent: boolean; messageId?: string; recipients: string[]; reason?: string }> => {
+      const token = gmailAccessTokenRef.current;
+      if (!token) {
+        return {
+          sent: false,
+          recipients: [],
+          reason: 'Chưa kết nối Gmail OAuth trong phiên hiện tại.',
+        };
+      }
+      try {
+        return await dispatchConfiguredGmailNotification({
+          accessToken: token,
+          settings: gmailNotificationSettingsRef.current,
+          eventId,
+          variables,
+          userEmail:
+            options?.userEmail ||
+            (typeof variables.userEmail === 'string' ? variables.userEmail : undefined) ||
+            currentUser?.email ||
+            userProfile?.email,
+          overrideRecipientEmail: options?.overrideRecipientEmail,
+          ignoreGlobalToggle: options?.ignoreGlobalToggle,
+        });
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (msg.includes('hết hạn') || msg.includes('401') || msg.includes('Invalid Credentials')) {
+          gmailAccessTokenRef.current = null;
+          setIsGmailConnected(false);
+        }
+        return {
+          sent: false,
+          recipients: [],
+          reason: msg || 'Không thể gửi Gmail thông báo.',
+        };
+      }
+    },
+    [currentUser?.email, userProfile?.email]
+  );
+
   const [sepayVerifiedInfo, setSepayVerifiedInfo] = useState<VipStatusInfo | null>(null);
 
   useEffect(() => {
@@ -4113,6 +4315,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (detail) {
         setSepayVerifiedInfo(detail);
+        if (detail.isVip) {
+          const dedupeKey = `${activeUid}_${detail.vipOrderCode || 'verified'}`;
+          if (!sentVerifyEmailKeysRef.current.has(dedupeKey)) {
+            sentVerifyEmailKeysRef.current.add(dedupeKey);
+            void sendNotificationEmailByEvent('verify_success', {
+              uid: activeUid,
+              userName: currentUser?.displayName || userProfile?.displayName || 'Thành viên',
+              userEmail: currentUser?.email || userProfile?.email || '',
+              packageName: detail.vipPackageName || 'Xác Minh Tài Khoản Chính Thức (Verified)',
+              orderCode: detail.vipOrderCode || 'VERIFIED',
+              amount: 'Đã xác minh',
+            });
+          }
+        }
       } else {
         fetchMyVipStatus()
           .then((info) => {
@@ -4126,7 +4342,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       active = false;
       window.removeEventListener('tyt-sepay-verified-updated', handleVerifiedUpdate);
     };
-  }, [currentUser?.uid]);
+  }, [currentUser?.uid, currentUser?.displayName, currentUser?.email, userProfile?.displayName, userProfile?.email, sendNotificationEmailByEvent]);
 
   const effectiveUserProfile = useMemo<UserProfile | null>(() => {
     if (!userProfile) return null;
@@ -4223,6 +4439,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         verifySessionTwoFactorOtp,
         enableTwoFactorAuth,
         disableTwoFactorAuth,
+        isGmailConnected,
+        gmailConnectedEmail,
+        gmailNotificationSettings,
+        connectGmailForNotifications,
+        disconnectGmail,
+        sendNotificationEmailByEvent,
       }}
     >
       {children}

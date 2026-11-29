@@ -26,13 +26,12 @@ import {
   ClipboardPaste,
   Wand2,
 } from 'lucide-react';
-import firebaseConfig from '../../../firebase-applet-config.json';
 import { useToast } from '../../contexts/ToastContext';
 import { SystemSettings, SandboxFirebaseConfig } from '../../types';
 import { updateSystemSettings } from '../../services/firebaseService';
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, getDocFromServer, getDocs, collection, setDoc } from 'firebase/firestore';
-import { db } from '../../firebase/config';
+import { db, firebaseConfig } from '../../firebase/config';
 
 interface FirebaseConfigReadonlyCardProps {
   settings?: SystemSettings;

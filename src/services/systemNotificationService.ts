@@ -1,3 +1,6 @@
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db } from '../firebase/config';
+
 export interface UrgentDeviceAlertPayload {
   id: string;
   title: string;
@@ -386,5 +389,100 @@ export async function triggerDeviceSystemNotification(
     return true;
   } catch {
     return false;
+  }
+}
+
+const triggeredPaymentNotifCodes = new Set<string>();
+
+/**
+ * Triggers all notification channels when a SePay payment succeeds:
+ * 1. Marks urgent seen immediately to prevent double AppShell popup
+ * 2. Fires native OS/device system notification toast
+ * 3. Persists a targeted notification in Firestore so NotificationDrawerModal & unread badge show it
+ * 4. Dispatches background Web Push to user's other subscribed devices (non-blocking)
+ */
+export async function notifyPaymentSuccessAllChannels(params: {
+  orderCode: string;
+  packageName: string;
+  amountVnd: number;
+  uid: string;
+  userName?: string;
+  referenceCode?: string;
+  isVipActivation?: boolean;
+}): Promise<void> {
+  const cleanCode = String(params.orderCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 36);
+  const uid = String(params.uid || '').trim();
+  if (!cleanCode || !uid) return;
+
+  const notifId = `pay_${cleanCode}`;
+  if (triggeredPaymentNotifCodes.has(notifId)) return;
+  triggeredPaymentNotifCodes.add(notifId);
+
+  const amountText = `${Math.max(0, Math.round(Number(params.amountVnd) || 0)).toLocaleString('vi-VN')} đ`;
+  const title = (
+    params.isVipActivation
+      ? `Thanh toán thành công · Đã kích hoạt Verified (${cleanCode})`
+      : `Thanh toán SePay thành công (${cleanCode})`
+  ).slice(0, 160);
+  const content = (
+    `Đơn hàng ${cleanCode} (${params.packageName || 'Thanh toán SePay'}) trị giá ${amountText} đã xác nhận thanh toán thành công${
+      params.referenceCode ? ` · Mã GD: ${params.referenceCode}` : ''
+    }.${params.isVipActivation ? ' Huy hiệu Tick Xanh Verified đã được kích hoạt cho tài khoản.' : ''}`
+  ).slice(0, 1000);
+
+  const alreadySeenLocally = getSeenUrgentIds().has(notifId);
+  markUrgentSeen(notifId);
+
+  if (!alreadySeenLocally) {
+    void triggerDeviceSystemNotification(
+      {
+        id: notifId,
+        title,
+        body: content,
+        priority: 'khan',
+        tag: notifId,
+      },
+      true
+    );
+  }
+
+  try {
+    const notifRef = doc(db, 'targetedNotifications', notifId);
+    const existing = await getDoc(notifRef).catch(() => null);
+    if (!existing || !existing.exists()) {
+      await setDoc(notifRef, {
+        title,
+        content,
+        targetType: 'individual',
+        targetCccd: uid,
+        createdBy: uid,
+        createdByName: String(params.userName || 'Hệ thống Thanh toán SePay').slice(0, 128),
+        priority: 'khan',
+        pushToDevice: true,
+        createdAt: new Date().toISOString(),
+        readByUids: [],
+        readByDeviceIds: [],
+        viewCount: 0,
+        orderCode: cleanCode,
+        paymentAmountVnd: Math.max(0, Math.round(Number(params.amountVnd) || 0)),
+      });
+    }
+  } catch (err) {
+    console.warn('Could not persist payment success targeted notification:', err);
+  }
+
+  if (!alreadySeenLocally) {
+    void broadcastPushNotification({
+      notificationId: notifId,
+      title,
+      content,
+      priority: 'khan',
+      targetType: 'individual',
+      targetCccd: uid,
+    });
   }
 }

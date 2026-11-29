@@ -13,10 +13,13 @@ import {
   LayoutGrid,
   Lock,
   MessageSquare,
+  QrCode,
   Receipt,
   RefreshCw,
   ShieldCheck,
   Stethoscope,
+  Tag,
+  Ticket,
   Trash2,
   UserCheck,
   Webhook,
@@ -28,20 +31,34 @@ import type {
   PaymentOrder,
   SepayPublicConfig,
   SystemSettings,
+  UserClaimedVoucher,
   VipPackageConfig,
   VipStatusInfo,
 } from '../../types';
 import {
-  deleteMyPaymentOrder,
+  applyVoucherToOrder,
+  deleteAdminPaymentOrder,
   fetchMyPaymentOrders,
+  fetchMyVouchers,
   fetchPublicSepayConfig,
   formatVnd,
+  pollPaymentOrderStatus,
+  runAdminSepaySandboxSuccess,
 } from '../../services/sepayService';
+import { notifyPaymentSuccessAllChannels } from '../../services/systemNotificationService';
 import { StationLogo } from '../common/StationLogo';
 import { UserAvatar } from '../common/UserAvatar';
 import { VerifiedBlueTick } from '../common/VerifiedBlueTick';
+import { VoucherHubPanel } from '../portal/VoucherHubPanel';
+import { SepayCheckoutModal } from '../portal/SepayCheckoutModal';
 
-type VerifiedPortalTab = 'overview' | 'benefits' | 'orders' | 'shortcuts';
+type VerifiedPortalTab =
+  | 'overview'
+  | 'benefits'
+  | 'custom_orders'
+  | 'vouchers'
+  | 'orders'
+  | 'shortcuts';
 
 interface VerifiedMemberPortalProps {
   settings: SystemSettings;
@@ -62,7 +79,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
   initialVipStatus,
   standalone = true,
 }) => {
-  const { currentUser, userProfile } = useAuth();
+  const { currentUser, userProfile, isActualAdmin, sendNotificationEmailByEvent } = useAuth();
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<VerifiedPortalTab>('overview');
@@ -72,6 +89,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
   const [orders, setOrders] = useState<PaymentOrder[]>(() =>
     currentUser?.uid && initialOrders ? initialOrders.filter(o => o.uid === currentUser.uid) : []
   );
+  const [claimedVouchers, setClaimedVouchers] = useState<UserClaimedVoucher[]>([]);
   const [vipStatus, setVipStatus] = useState<VipStatusInfo>(() => ({
     isVip: Boolean(initialVipStatus?.isVip ?? userProfile?.isVip),
     vipTier: initialVipStatus?.vipTier || userProfile?.vipTier,
@@ -85,16 +103,94 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
   const [copiedCredential, setCopiedCredential] = useState(false);
   const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<PaymentOrder | null>(null);
   const [deletingOrderCode, setDeletingOrderCode] = useState<string | null>(null);
+  const [activeOrder, setActiveOrder] = useState<PaymentOrder | null>(null);
+  const [checkingPayment, setCheckingPayment] = useState(false);
+  const [sandboxProcessing, setSandboxProcessing] = useState(false);
+  const [pollCountdown, setPollCountdown] = useState(3);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
+  const [selectedVoucherByOrder, setSelectedVoucherByOrder] = useState<Record<string, string>>({});
+  const [applyingVoucherOrderCode, setApplyingVoucherOrderCode] = useState<string | null>(null);
+
   const activeUidRef = useRef<string>(currentUser?.uid || '');
   activeUidRef.current = currentUser?.uid || '';
+  const sentPaymentEmailCodesRef = useRef<Set<string>>(new Set());
+
+  const notifyPaymentSuccessEmail = (order: PaymentOrder) => {
+    if (!order || order.status !== 'paid') return;
+    if (sentPaymentEmailCodesRef.current.has(order.orderCode)) return;
+    sentPaymentEmailCodesRef.current.add(order.orderCode);
+    const fallbackEmail = order.userEmail || currentUser?.email || '';
+    const fallbackName =
+      order.userName ||
+      userProfile?.organizationName ||
+      userProfile?.displayName ||
+      currentUser?.displayName ||
+      fallbackEmail ||
+      'Thành viên Verified';
+    void sendNotificationEmailByEvent(
+      'payment_success',
+      {
+        uid: order.uid || currentUser?.uid || '',
+        userName: fallbackName,
+        userEmail: fallbackEmail,
+        orderCode: order.orderCode,
+        packageName: order.packageName,
+        amount: formatVnd(order.amountVnd),
+        voucherCode: order.appliedVoucherCode || 'Không áp dụng',
+      },
+      {
+        userEmail: fallbackEmail || undefined,
+      }
+    ).catch(() => {});
+  };
+
+  const notifyPaymentSuccessMultiChannel = (order: PaymentOrder, nextVipStatus?: VipStatusInfo) => {
+    notifyPaymentSuccessEmail(order);
+    void notifyPaymentSuccessAllChannels({
+      orderCode: order.orderCode,
+      packageName: order.packageName,
+      amountVnd: order.amountVnd,
+      uid: order.uid || currentUser?.uid || '',
+      userName:
+        order.userName ||
+        userProfile?.organizationName ||
+        userProfile?.displayName ||
+        currentUser?.displayName ||
+        currentUser?.email ||
+        'Thành viên Verified',
+      referenceCode: order.sepayReferenceCode,
+      isVipActivation: Boolean(nextVipStatus?.isVip || order.orderType === 'vip_package'),
+    });
+  };
+
+  const loadVouchers = async () => {
+    const requestUid = currentUser?.uid || '';
+    if (!requestUid) {
+      setClaimedVouchers([]);
+      return;
+    }
+    try {
+      const vRes = await fetchMyVouchers();
+      if (activeUidRef.current !== requestUid) return;
+      setClaimedVouchers(Array.isArray(vRes.claimed) ? vRes.claimed : []);
+    } catch {
+      // non-blocking
+    }
+  };
 
   const loadVerifiedData = async () => {
     const requestUid = currentUser?.uid || '';
     setLoading(true);
     try {
-      const pubCfg = await fetchPublicSepayConfig();
+      const [pubCfg, vRes] = await Promise.all([
+        fetchPublicSepayConfig(),
+        requestUid ? fetchMyVouchers().catch(() => null) : Promise.resolve(null),
+      ]);
       if (activeUidRef.current !== requestUid) return;
       setConfig(pubCfg);
+      if (vRes) {
+        setClaimedVouchers(Array.isArray(vRes.claimed) ? vRes.claimed : []);
+      }
       if (requestUid) {
         const res = await fetchMyPaymentOrders(requestUid);
         if (activeUidRef.current !== requestUid) return;
@@ -109,6 +205,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
         }
       } else {
         setOrders([]);
+        setClaimedVouchers([]);
       }
     } catch (err: any) {
       if (activeUidRef.current === requestUid) {
@@ -125,9 +222,70 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
     setOrders(
       currentUser?.uid && initialOrders ? initialOrders.filter(o => o.uid === currentUser.uid) : []
     );
+    setClaimedVouchers([]);
     setConfirmDeleteOrder(null);
+    setActiveOrder(null);
+    setLastCheckedAt(null);
+    setPollCountdown(3);
+    setCheckingPayment(false);
+    setSandboxProcessing(false);
+    setSelectedVoucherByOrder({});
     void loadVerifiedData();
   }, [currentUser?.uid]);
+
+  // Live 3-second polling + 1-second countdown while SePay VietQR modal is open on an unpaid order
+  useEffect(() => {
+    if (!activeOrder || activeOrder.status === 'paid' || activeOrder.status === 'cancelled' || !currentUser?.uid) {
+      return;
+    }
+    if (activeOrder.uid && activeOrder.uid !== currentUser.uid) return;
+    const pollUid = currentUser.uid;
+    const targetOrderCode = activeOrder.orderCode;
+    setPollCountdown(3);
+
+    const countdownTimer = window.setInterval(() => {
+      setPollCountdown(prev => (prev <= 1 ? 3 : prev - 1));
+    }, 1000);
+
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await pollPaymentOrderStatus(targetOrderCode);
+        if (activeUidRef.current !== pollUid) return;
+        setActiveOrder(res.order);
+        setLastCheckedAt(new Date().toLocaleTimeString('vi-VN'));
+        setPollCountdown(3);
+        setOrders(prev => {
+          const exists = prev.some(o => o.orderCode === res.order.orderCode);
+          return exists
+            ? prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o))
+            : [res.order, ...prev];
+        });
+        if (res.vipStatus) {
+          setVipStatus(res.vipStatus);
+          window.dispatchEvent(
+            new CustomEvent('tyt-sepay-verified-updated', {
+              detail: { ...res.vipStatus, uid: pollUid },
+            })
+          );
+        }
+        if (res.order.status === 'paid') {
+          notifyPaymentSuccessMultiChannel(res.order, res.vipStatus);
+          showToast(
+            'success',
+            'Thanh toán SePay thành công!',
+            `Đơn ${res.order.orderCode} đã được xác nhận thanh toán.`
+          );
+        }
+      } catch {
+        // non-blocking poll
+      }
+    }, 3000);
+
+    return () => {
+      window.clearInterval(countdownTimer);
+      window.clearInterval(timer);
+    };
+  }, [activeOrder?.orderCode, activeOrder?.status, currentUser?.uid]);
 
   useEffect(() => {
     if (userProfile?.isVip) {
@@ -233,13 +391,159 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
     }
   };
 
+  const isAdminCustomOrder = (order: PaymentOrder) =>
+    Boolean(order.customAmountConfiguredByAdmin || order.orderType === 'custom_order');
+
+  const adminCustomOrders = useMemo(
+    () => orders.filter(isAdminCustomOrder),
+    [orders]
+  );
+
+  const unpaidCustomOrders = useMemo(
+    () => adminCustomOrders.filter(o => o.status !== 'paid' && o.status !== 'cancelled'),
+    [adminCustomOrders]
+  );
+
+  const unusedClaimedVouchers = useMemo(
+    () => claimedVouchers.filter(c => !c.usedOrderCode),
+    [claimedVouchers]
+  );
+
+  const getEligibleVouchersForOrder = (order: PaymentOrder): UserClaimedVoucher[] => {
+    const isCustom = isAdminCustomOrder(order);
+    const baseAmount = order.originalAmountVnd || order.amountVnd;
+    return unusedClaimedVouchers.filter(c => {
+      const scopeOk =
+        c.appliesTo === 'all' || (isCustom ? c.appliesTo === 'custom_order' : c.appliesTo === 'vip_package');
+      if (!scopeOk) return false;
+      if (c.minOrderAmountVnd && baseAmount < c.minOrderAmountVnd) return false;
+      return true;
+    });
+  };
+
+  const openOrderQrModal = (order: PaymentOrder) => {
+    setLastCheckedAt(null);
+    setPollCountdown(3);
+    setActiveOrder(order);
+  };
+
+  const handleApplyVoucherToOrder = async (orderCode: string, voucherCode: string) => {
+    const codeToApply = String(voucherCode || '').trim().toUpperCase();
+    if (!codeToApply) {
+      showToast('warning', 'Vui lòng chọn một Voucher để áp dụng');
+      return;
+    }
+    setApplyingVoucherOrderCode(orderCode);
+    try {
+      const res = await applyVoucherToOrder({ orderCode, voucherCode: codeToApply });
+      setOrders(prev => prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o)));
+      if (activeOrder?.orderCode === res.order.orderCode) {
+        setActiveOrder(res.order);
+      }
+      setClaimedVouchers(Array.isArray(res.claimed) ? res.claimed : claimedVouchers);
+      setSelectedVoucherByOrder(prev => {
+        const next = { ...prev };
+        delete next[orderCode];
+        return next;
+      });
+      showToast(
+        'success',
+        `Đã áp dụng Voucher ${codeToApply}`,
+        `Số tiền mới cần thanh toán: ${formatVnd(res.order.amountVnd)}`
+      );
+    } catch (err: any) {
+      showToast('error', `Không thể áp dụng Voucher ${codeToApply}`, err?.message);
+    } finally {
+      setApplyingVoucherOrderCode(null);
+    }
+  };
+
+  const handleManualVerifyCheck = async () => {
+    if (!activeOrder || !currentUser?.uid) return;
+    const requestUid = currentUser.uid;
+    setCheckingPayment(true);
+    try {
+      const res = await pollPaymentOrderStatus(activeOrder.orderCode);
+      if (activeUidRef.current !== requestUid) return;
+      setActiveOrder(res.order);
+      setLastCheckedAt(new Date().toLocaleTimeString('vi-VN'));
+      setPollCountdown(3);
+      setOrders(prev => {
+        const exists = prev.some(o => o.orderCode === res.order.orderCode);
+        return exists
+          ? prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o))
+          : [res.order, ...prev];
+      });
+      if (res.vipStatus) {
+        setVipStatus(res.vipStatus);
+        window.dispatchEvent(
+          new CustomEvent('tyt-sepay-verified-updated', {
+            detail: { ...res.vipStatus, uid: requestUid },
+          })
+        );
+      }
+      if (res.order.status === 'paid') {
+        notifyPaymentSuccessMultiChannel(res.order, res.vipStatus);
+        showToast(
+          'success',
+          'Đã nhận thanh toán qua SePay!',
+          `Đơn hàng ${res.order.orderCode} đã được xác nhận hoàn tất.`
+        );
+      } else {
+        showToast(
+          'info',
+          'Chưa ghi nhận giao dịch khớp mã đơn',
+          'Vui lòng chuyển khoản đúng số tiền và nội dung chuyển khoản rồi đợi vài giây.'
+        );
+      }
+    } catch (err: any) {
+      showToast('error', 'Không thể kiểm tra trạng thái đơn hàng', err?.message);
+    } finally {
+      setCheckingPayment(false);
+    }
+  };
+
+  const handleAdminSandboxSuccess = async () => {
+    if (!activeOrder || !isActualAdmin || !currentUser?.uid) return;
+    const requestUid = currentUser.uid;
+    setSandboxProcessing(true);
+    try {
+      const res = await runAdminSepaySandboxSuccess(activeOrder.orderCode);
+      if (activeUidRef.current !== requestUid) return;
+      setActiveOrder(res.order);
+      setOrders(prev => prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o)));
+      if (res.vipStatus) {
+        setVipStatus(res.vipStatus);
+        window.dispatchEvent(
+          new CustomEvent('tyt-sepay-verified-updated', {
+            detail: { ...res.vipStatus, uid: requestUid },
+          })
+        );
+      }
+      notifyPaymentSuccessMultiChannel(res.order, res.vipStatus);
+      showToast(
+        'success',
+        'Sandbox thành công (Admin)!',
+        `Đơn ${res.order.orderCode} đã chuyển sang Hoàn tất.`
+      );
+    } catch (err: any) {
+      showToast('error', 'Chạy Sandbox thành công thất bại', err?.message);
+    } finally {
+      setSandboxProcessing(false);
+    }
+  };
+
   const handleConfirmDeleteOrder = async () => {
-    if (!confirmDeleteOrder) return;
+    if (!confirmDeleteOrder || !isActualAdmin) return;
     const code = confirmDeleteOrder.orderCode;
     setDeletingOrderCode(code);
     try {
-      await deleteMyPaymentOrder(code);
+      await deleteAdminPaymentOrder(code);
       setOrders(prev => prev.filter(o => o.orderCode !== code));
+      if (activeOrder?.orderCode === code) {
+        setActiveOrder(null);
+      }
+      void loadVouchers();
       showToast('success', `Đã xóa lịch sử đơn ${code}`);
       setConfirmDeleteOrder(null);
     } catch (err: any) {
@@ -270,6 +574,18 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
   }> = [
     { id: 'overview', label: 'Chứng thư Verified', icon: FileCheck2 },
     { id: 'benefits', label: 'Quyền lợi (1)', icon: BadgeCheck, count: totalBenefitsCount },
+    {
+      id: 'custom_orders',
+      label: 'Đơn hàng Admin',
+      icon: Tag,
+      count: unpaidCustomOrders.length > 0 ? unpaidCustomOrders.length : adminCustomOrders.length,
+    },
+    {
+      id: 'vouchers',
+      label: 'Ưu đãi (Voucher)',
+      icon: Ticket,
+      count: unusedClaimedVouchers.length,
+    },
     { id: 'orders', label: 'Đối soát SePay', icon: Receipt, count: orders.length },
     { id: 'shortcuts', label: 'Cổng kết nối', icon: LayoutGrid },
   ];
@@ -581,6 +897,118 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                   </div>
                 </section>
 
+                {/* Admin Custom-Amount Orders Highlight Card on Overview */}
+                {adminCustomOrders.length > 0 && (
+                  <section
+                    className={`p-6 rounded-2xl border space-y-4 ${
+                      unpaidCustomOrders.length > 0
+                        ? 'bg-gradient-to-br from-amber-50/90 via-white to-sky-50/70 dark:from-amber-950/25 dark:via-slate-900 dark:to-sky-950/20 border-amber-300 dark:border-amber-700/80'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Tag className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                          <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                            Đơn hàng thanh toán riêng từ Quản trị viên ({adminCustomOrders.length})
+                          </h2>
+                          {unpaidCustomOrders.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold tabular-nums">
+                              {unpaidCustomOrders.length} chờ thanh toán
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Các đơn hàng được Admin cấu hình số tiền riêng gửi cho tài khoản của bạn. Bạn có thể áp dụng Voucher ưu đãi và quét mã VietQR để thanh toán ngay.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('custom_orders')}
+                        className="text-xs font-bold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>Xem tất cả đơn Admin</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {[...unpaidCustomOrders, ...adminCustomOrders.filter(o => o.status === 'paid' || o.status === 'cancelled')]
+                        .slice(0, 3)
+                        .map(ord => (
+                          <div
+                            key={ord.orderCode}
+                            className="p-4 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                                  {ord.orderCode}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    ord.status === 'paid'
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : ord.status === 'underpaid'
+                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                      : ord.status === 'cancelled'
+                                      ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                  }`}
+                                >
+                                  {ord.status === 'paid'
+                                    ? 'Đã thanh toán'
+                                    : ord.status === 'underpaid'
+                                    ? 'Chuyển thiếu tiền'
+                                    : ord.status === 'cancelled'
+                                    ? 'Đã hủy'
+                                    : 'Chờ thanh toán'}
+                                </span>
+                                {ord.appliedVoucherCode && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                                    Voucher {ord.appliedVoucherCode}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                                {ord.packageName}
+                              </div>
+                              {(ord.adminNote || ord.description) && (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {ord.adminNote || ord.description}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                              <div className="text-right">
+                                {ord.originalAmountVnd && ord.originalAmountVnd > ord.amountVnd && (
+                                  <div className="text-[11px] text-slate-400 line-through font-mono tabular-nums">
+                                    {formatVnd(ord.originalAmountVnd)}
+                                  </div>
+                                )}
+                                <div className="font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                  {formatVnd(ord.amountVnd)}
+                                </div>
+                              </div>
+                              {ord.status !== 'paid' && ord.status !== 'cancelled' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openOrderQrModal(ord)}
+                                  className="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                >
+                                  <QrCode className="w-3.5 h-3.5" />
+                                  <span>Mở thanh toán VietQR</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </section>
+                )}
+
                 {/* Preview of Single Verified Benefit */}
                 <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
                   <div className="flex items-center justify-between gap-3">
@@ -694,20 +1122,221 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
               </section>
             )}
 
+            {activeTab === 'custom_orders' && (
+              <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Tag className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                      <span>Đơn Hàng Cấu Hình Số Tiền Riêng ({adminCustomOrders.length})</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Các đơn hàng do Quản trị viên tạo riêng cho tài khoản của bạn. Tính năng mua lại gói Verify vẫn được khóa an toàn.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('vouchers')}
+                    className="h-9 px-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Ticket className="w-3.5 h-3.5" />
+                    <span>Kho Voucher ({unusedClaimedVouchers.length})</span>
+                  </button>
+                </div>
+
+                {adminCustomOrders.length === 0 ? (
+                  <div className="p-8 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-800 text-center space-y-2">
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                      Hiện chưa có đơn hàng cấu hình riêng nào từ Quản trị viên
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                      Khi Quản trị viên tạo đơn hàng thanh toán riêng cho tài khoản của bạn, đơn hàng sẽ hiển thị tại đây để bạn áp dụng Voucher và quét VietQR.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {adminCustomOrders.map(order => {
+                      const eligibleVouchers = getEligibleVouchersForOrder(order);
+                      const chosenCode = selectedVoucherByOrder[order.orderCode] || '';
+                      return (
+                        <div
+                          key={order.orderCode}
+                          className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/35 space-y-3 text-xs"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-bold text-sm text-slate-900 dark:text-white tabular-nums">
+                                  {order.orderCode}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                                  Giá cấu hình riêng
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    order.status === 'paid'
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : order.status === 'underpaid'
+                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                      : order.status === 'cancelled'
+                                      ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                  }`}
+                                >
+                                  {order.status === 'paid'
+                                    ? 'Đã thanh toán'
+                                    : order.status === 'underpaid'
+                                    ? 'Chuyển thiếu tiền'
+                                    : order.status === 'cancelled'
+                                    ? 'Đã hủy'
+                                    : 'Chờ thanh toán'}
+                                </span>
+                                {order.appliedVoucherCode && (
+                                  <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                                    Voucher {order.appliedVoucherCode} (-{formatVnd(order.discountVnd || 0)})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                                {order.packageName}
+                              </div>
+                              {(order.adminNote || order.description) && (
+                                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                                  {order.adminNote || order.description}
+                                </p>
+                              )}
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                {order.paidAt
+                                  ? `Xác nhận lúc ${new Date(order.paidAt).toLocaleString('vi-VN')}${
+                                      order.sepayReferenceCode ? ` · Mã GD: ${order.sepayReferenceCode}` : ''
+                                    }`
+                                  : order.status === 'underpaid'
+                                  ? `Đã nhận ${formatVnd(order.paidAmountVnd || 0)} / ${formatVnd(order.amountVnd)}`
+                                  : `Tạo lúc ${new Date(order.createdAt).toLocaleString('vi-VN')}`}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                              <div className="flex items-baseline gap-2">
+                                {order.originalAmountVnd && order.originalAmountVnd > order.amountVnd && (
+                                  <span className="font-mono text-xs text-slate-400 line-through tabular-nums">
+                                    {formatVnd(order.originalAmountVnd)}
+                                  </span>
+                                )}
+                                <span className="font-mono font-extrabold text-base text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                  {formatVnd(order.amountVnd)}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {order.status !== 'paid' && order.status !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openOrderQrModal(order)}
+                                    className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <QrCode className="w-3.5 h-3.5" />
+                                    <span>Mở mã QR thanh toán</span>
+                                  </button>
+                                )}
+                                {isActualAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingOrderCode === order.orderCode}
+                                    onClick={() => setConfirmDeleteOrder(order)}
+                                    className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                    title="Xóa đơn hàng (Chỉ Quản trị viên)"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Xóa</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Apply Claimed Voucher to Pending Custom Order */}
+                          {order.status === 'pending' && !order.appliedVoucherCode && eligibleVouchers.length > 0 && (
+                            <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                              <select
+                                value={chosenCode}
+                                onChange={e =>
+                                  setSelectedVoucherByOrder(prev => ({
+                                    ...prev,
+                                    [order.orderCode]: e.target.value,
+                                  }))
+                                }
+                                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                              >
+                                <option value="">-- Chọn Voucher trong kho để giảm giá đơn này --</option>
+                                {eligibleVouchers.map(v => (
+                                  <option key={v.id} value={v.code}>
+                                    {v.code} · {v.name} (
+                                    {v.discountType === 'percent' ? `-${v.discountValue}%` : `-${formatVnd(v.discountValue)}`}
+                                    )
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!chosenCode || applyingVoucherOrderCode === order.orderCode}
+                                onClick={() => void handleApplyVoucherToOrder(order.orderCode, chosenCode)}
+                                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              >
+                                {applyingVoucherOrderCode === order.orderCode
+                                  ? 'Đang áp dụng...'
+                                  : 'Áp dụng Voucher'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {activeTab === 'vouchers' && (
+              <VoucherHubPanel
+                isLoggedIn={Boolean(currentUser)}
+                appliesFilter="custom_order"
+                onClaimSuccess={() => void loadVouchers()}
+                onSelectVoucherForUse={(claim) => {
+                  const firstEligible = adminCustomOrders.find(
+                    o => o.status === 'pending' && !o.appliedVoucherCode
+                  );
+                  if (firstEligible) {
+                    setSelectedVoucherByOrder(prev => ({
+                      ...prev,
+                      [firstEligible.orderCode]: claim.code,
+                    }));
+                  }
+                  setActiveTab('custom_orders');
+                  showToast('info', `Đã chuyển sang tab Đơn hàng Admin với mã ${claim.code}`);
+                }}
+              />
+            )}
+
             {activeTab === 'orders' && (
               <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
                   <div>
                     <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                      Lịch Sử Giao Dịch & Đối Soát SePay ({orders.length})
+                      Lịch Sử Giao Dịch &amp; Đối Soát SePay ({orders.length})
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       Ghi nhận biên lai thanh toán tự động qua cổng webhook {config?.webhookUrl || 'SePay'}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <Webhook className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                    <span>Đã khóa tạo thêm đơn mua Verify</span>
+                  <div className="flex flex-col items-end gap-1 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="flex items-center gap-2">
+                      <Webhook className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                      <span>Đã khóa tạo thêm đơn mua Verify</span>
+                    </div>
+                    <span className="text-[11px] inline-flex items-center gap-1">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      <span>Lịch sử giao dịch được bảo vệ (chỉ Admin có quyền xóa)</span>
+                    </span>
                   </div>
                 </div>
 
@@ -732,6 +1361,16 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                             <span className="font-mono font-bold text-sm text-slate-900 dark:text-white tabular-nums">
                               {order.orderCode}
                             </span>
+                            {order.customAmountConfiguredByAdmin && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                                Giá cấu hình riêng
+                              </span>
+                            )}
+                            {order.appliedVoucherCode && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                                {order.appliedVoucherCode}
+                              </span>
+                            )}
                             <span className="text-slate-400">·</span>
                             <span
                               className={`font-bold ${
@@ -739,6 +1378,8 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                                   ? 'text-emerald-700 dark:text-emerald-400'
                                   : order.status === 'underpaid'
                                   ? 'text-rose-600 dark:text-rose-400'
+                                  : order.status === 'cancelled'
+                                  ? 'text-slate-500 dark:text-slate-400'
                                   : 'text-amber-600 dark:text-amber-400'
                               }`}
                             >
@@ -746,7 +1387,9 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                                 ? 'Đã thanh toán'
                                 : order.status === 'underpaid'
                                 ? 'Chuyển thiếu tiền'
-                                : 'Đơn cũ (Không cần thanh toán lại)'}
+                                : order.status === 'cancelled'
+                                ? 'Đã hủy'
+                                : 'Chờ thanh toán'}
                             </span>
                             {order.sepayGateway && (
                               <>
@@ -770,19 +1413,39 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                          <span className="font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-300 tabular-nums">
-                            {formatVnd(order.amountVnd)}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={deletingOrderCode === order.orderCode}
-                            onClick={() => setConfirmDeleteOrder(order)}
-                            className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Xóa</span>
-                          </button>
+                        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                          <div className="text-right">
+                            {order.originalAmountVnd && order.originalAmountVnd > order.amountVnd && (
+                              <div className="font-mono text-[11px] text-slate-400 line-through tabular-nums">
+                                {formatVnd(order.originalAmountVnd)}
+                              </div>
+                            )}
+                            <span className="font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-300 tabular-nums">
+                              {formatVnd(order.amountVnd)}
+                            </span>
+                          </div>
+                          {order.status !== 'paid' && order.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => openOrderQrModal(order)}
+                              className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                              <span>Mở mã QR</span>
+                            </button>
+                          )}
+                          {isActualAdmin && (
+                            <button
+                              type="button"
+                              disabled={deletingOrderCode === order.orderCode}
+                              onClick={() => setConfirmDeleteOrder(order)}
+                              className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                              title="Xóa đơn hàng (Chỉ Quản trị viên)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Xóa</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -840,8 +1503,8 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
         </div>
       </div>
 
-      {/* Delete User Order Confirmation Modal */}
-      {confirmDeleteOrder && (
+      {/* Delete User Order Confirmation Modal (Admin Only) */}
+      {isActualAdmin && confirmDeleteOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-md p-6 space-y-4 text-xs">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -873,26 +1536,56 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                 Xóa bản ghi lịch sử không làm mất trạng thái Verify hiện tại của tài khoản.
               </p>
             )}
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteOrder(null)}
-                className="px-4 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold cursor-pointer"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                disabled={deletingOrderCode === confirmDeleteOrder.orderCode}
-                onClick={() => void handleConfirmDeleteOrder()}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-60"
-              >
-                {deletingOrderCode === confirmDeleteOrder.orderCode ? 'Đang xóa...' : 'Xác nhận xóa'}
-              </button>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteOrder(null)}
+                  className="px-4 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingOrderCode === confirmDeleteOrder.orderCode}
+                  onClick={() => void handleConfirmDeleteOrder()}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {deletingOrderCode === confirmDeleteOrder.orderCode ? 'Đang xóa...' : 'Xác nhận xóa'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+
+      {/* SePay Checkout Modal (VietQR + Pre-filled Bank Redirect) */}
+      <SepayCheckoutModal
+        order={activeOrder}
+        config={config}
+        isAdmin={isActualAdmin}
+        isVerifiedActivation={false}
+        checkingPayment={checkingPayment}
+        sandboxProcessing={sandboxProcessing}
+        pollCountdown={pollCountdown}
+        lastCheckedAt={lastCheckedAt}
+        eligibleVouchers={activeOrder ? getEligibleVouchersForOrder(activeOrder) : []}
+        selectedVoucherCode={
+          activeOrder ? selectedVoucherByOrder[activeOrder.orderCode] || '' : ''
+        }
+        applyingVoucher={
+          Boolean(activeOrder && applyingVoucherOrderCode === activeOrder.orderCode)
+        }
+        onSelectVoucherCode={code => {
+          if (!activeOrder) return;
+          setSelectedVoucherByOrder(prev => ({
+            ...prev,
+            [activeOrder.orderCode]: code,
+          }));
+        }}
+        onApplyVoucher={(code, vCode) => void handleApplyVoucherToOrder(code, vCode)}
+        onManualCheck={() => void handleManualVerifyCheck()}
+        onAdminSandboxSuccess={() => void handleAdminSandboxSuccess()}
+        onClose={() => setActiveOrder(null)}
+      />
     </div>
   );
 };

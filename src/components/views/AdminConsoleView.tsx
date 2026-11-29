@@ -195,6 +195,7 @@ import { EPIDEMIC_STATUS_META, getEpidemicDiseaseConfig } from '../../constants/
 import { SystemDiagnosticsManager } from '../admin/SystemDiagnosticsManager';
 import { AgentAutomationManager } from '../admin/AgentAutomationManager';
 import { SepayPaymentManager } from '../admin/SepayPaymentManager';
+import { GmailTemplatesManager } from '../admin/GmailTemplatesManager';
 import { OrganizationAccountsManager } from '../admin/OrganizationAccountsManager';
 import { FirebaseConfigReadonlyCard } from '../admin/FirebaseConfigReadonlyCard';
 import { AppsManager } from '../admin/AppsManager';
@@ -303,6 +304,7 @@ const VALID_ADMIN_SUBTABS = new Set<AdminSubTab>([
   'system_control',
   'bhxh_api',
   'sepay_payment',
+  'gmail_templates',
   'ai_automation',
   'diagnostics',
   'firebase_config',
@@ -4207,6 +4209,9 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
       {/* Subtab: SePay Payment Webhook, Custom Order Pricing & VIP Management */}
       {subTab === 'sepay_payment' && isAdmin && <SepayPaymentManager users={users} />}
+
+      {/* Subtab: Gmail Notification Templates & OAuth */}
+      {subTab === 'gmail_templates' && isAdmin && <GmailTemplatesManager />}
 
       {/* Subtab: Read-only Firebase Config & Direct Console Links */}
       {subTab === 'firebase_config' && isAdmin && (

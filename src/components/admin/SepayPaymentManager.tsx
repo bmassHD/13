@@ -4,6 +4,7 @@ import {
   BadgeCheck,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   CreditCard,
   DollarSign,
@@ -14,6 +15,7 @@ import {
   KeyRound,
   Landmark,
   Link2,
+  Mail,
   PlugZap,
   Plus,
   QrCode,
@@ -22,8 +24,11 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Tag,
   Terminal,
+  Ticket,
   Trash2,
+  Users,
   Webhook,
   X,
 } from 'lucide-react';
@@ -33,6 +38,9 @@ import type {
   SepayAuthType,
   SepayBankTemplate,
   SepayOrderStatus,
+  SepayVoucherAppliesTo,
+  SepayVoucherConfig,
+  SepayVoucherDiscountType,
   SepayWebhookLog,
   UserProfile,
   VipPackageConfig,
@@ -41,7 +49,7 @@ import {
   adminMarkOrderPaid,
   buildClientSepayQrUrl,
   checkAdminPaymentOrder,
-  createAdminCustomPaymentOrder,
+  createAdminBatchCustomPaymentOrders,
   deleteAdminPaymentOrder,
   deleteAdminWebhookLog,
   fetchAdminSepayState,
@@ -54,6 +62,7 @@ import {
   type SepayWebhookTestResult,
 } from '../../services/sepayService';
 import type { SepayApiTokenTestResult } from '../../types';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
 interface SepayPaymentManagerProps {
@@ -74,6 +83,7 @@ const SEPAY_BANKS = [
 ];
 
 export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users }) => {
+  const { isGmailConnected, sendNotificationEmailByEvent } = useAuth();
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -106,6 +116,23 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
   const [apiTokenTestResult, setApiTokenTestResult] = useState<SepayApiTokenTestResult | null>(null);
   const [apiTokenTestError, setApiTokenTestError] = useState<string | null>(null);
   const [packages, setPackages] = useState<VipPackageConfig[]>([]);
+  const [vouchers, setVouchers] = useState<SepayVoucherConfig[]>([]);
+  const [savingVouchers, setSavingVouchers] = useState(false);
+  const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
+  const [vCode, setVCode] = useState('');
+  const [vName, setVName] = useState('');
+  const [vDesc, setVDesc] = useState('');
+  const [vDiscountType, setVDiscountType] = useState<SepayVoucherDiscountType>('percent');
+  const [vDiscountValue, setVDiscountValue] = useState('20');
+  const [vMaxDiscountVnd, setVMaxDiscountVnd] = useState('');
+  const [vMinOrderAmountVnd, setVMinOrderAmountVnd] = useState('');
+  const [vClaimStartTime, setVClaimStartTime] = useState('08:00');
+  const [vClaimEndTime, setVClaimEndTime] = useState('22:00');
+  const [vValidFrom, setVValidFrom] = useState('');
+  const [vValidTo, setVValidTo] = useState('');
+  const [vAppliesTo, setVAppliesTo] = useState<SepayVoucherAppliesTo>('all');
+  const [vUsageLimit, setVUsageLimit] = useState('');
+  const [vIsActive, setVIsActive] = useState(true);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   // Search & Filter state for Orders and Webhook Logs
@@ -114,18 +141,21 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
   const [webhookSearchQuery, setWebhookSearchQuery] = useState('');
   const [webhookStatusFilter, setWebhookStatusFilter] = useState<'all' | SepayWebhookLog['matchStatus']>('all');
 
-  // Create custom order modal state
+  // Create custom order modal state (supports batch multi-select & select-all)
   const [createOrderOpen, setCreateOrderOpen] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
-  const [customTargetUid, setCustomTargetUid] = useState('');
-  const [customUserName, setCustomUserName] = useState('');
-  const [customUserEmail, setCustomUserEmail] = useState('');
-  const [customOrderType, setCustomOrderType] = useState<'vip_package' | 'custom_order'>('vip_package');
+  const [selectedTargetUids, setSelectedTargetUids] = useState<string[]>([]);
+  const [targetUserSearch, setTargetUserSearch] = useState('');
+  const [targetUserFilter, setTargetUserFilter] = useState<'all' | 'unverified' | 'verified' | 'org'>('all');
+  const [customOrderType, setCustomOrderType] = useState<'vip_package' | 'custom_order'>('custom_order');
   const [customPackageId, setCustomPackageId] = useState('account_verify');
-  const [customPackageName, setCustomPackageName] = useState('Xác Minh Tài Khoản Chính Thức (Verified)');
+  const [customPackageName, setCustomPackageName] = useState('Đơn hàng thanh toán tùy chỉnh');
   const [customAmountVnd, setCustomAmountVnd] = useState('50000');
   const [customDurationDays, setCustomDurationDays] = useState('365');
   const [customNote, setCustomNote] = useState('');
+  const [sendGmailAfterBatch, setSendGmailAfterBatch] = useState(false);
+  const [pendingBatchEmailOrders, setPendingBatchEmailOrders] = useState<PaymentOrder[] | null>(null);
+  const [sendingBatchEmails, setSendingBatchEmails] = useState(false);
 
   const [previewQrOrder, setPreviewQrOrder] = useState<PaymentOrder | null>(null);
   const [checkingOrderCode, setCheckingOrderCode] = useState<string | null>(null);
@@ -218,10 +248,10 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
       setOauthClientId(data.config.oauthClientId || '');
       const loadedPackages = data.config.packages || [];
       setPackages(loadedPackages);
+      setVouchers(data.config.vouchers || []);
       if (loadedPackages.length > 0) {
         const firstPkg = loadedPackages[0];
         setCustomPackageId(firstPkg.id);
-        setCustomPackageName(firstPkg.name);
         setCustomAmountVnd(String(firstPkg.priceVnd));
         setCustomDurationDays(String(firstPkg.durationDays));
       }
@@ -247,14 +277,42 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
     void loadState();
   }, []);
 
+  const verifiedUidSet = useMemo(() => {
+    const s = new Set<string>(config?.verifiedUids || []);
+    users.forEach(u => {
+      if (u.isVip) s.add(u.uid);
+    });
+    return s;
+  }, [config?.verifiedUids, users]);
+
+  const filteredTargetUsers = useMemo(() => {
+    const q = targetUserSearch.trim().toLowerCase();
+    return users.filter(u => {
+      const isVerified = verifiedUidSet.has(u.uid);
+      if (targetUserFilter === 'verified' && !isVerified) return false;
+      if (targetUserFilter === 'unverified' && isVerified) return false;
+      if (
+        targetUserFilter === 'org' &&
+        u.role !== 'organization' &&
+        u.accountType !== 'organization' &&
+        !u.organizationName
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = [u.organizationName, u.displayName, u.email, u.role, u.uid]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [users, targetUserSearch, targetUserFilter, verifiedUidSet]);
+
   useEffect(() => {
-    if (createOrderOpen && !customTargetUid && users.length > 0) {
-      const first = users[0];
-      setCustomTargetUid(first.uid);
-      setCustomUserName(first.organizationName || first.displayName || first.email || 'Khách hàng');
-      setCustomUserEmail(first.email || '');
+    if (createOrderOpen && selectedTargetUids.length === 0 && users.length > 0) {
+      setSelectedTargetUids([users[0].uid]);
     }
-  }, [createOrderOpen, customTargetUid, users]);
+  }, [createOrderOpen, selectedTargetUids.length, users]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearchQuery.trim().toLowerCase();
@@ -347,6 +405,7 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
         ...(newOauthClientSecret.trim() ? { oauthClientSecret: newOauthClientSecret.trim() } : {}),
         ...(newUserApiToken.trim() ? { userApiToken: newUserApiToken.trim() } : {}),
         packages,
+        vouchers,
       });
       setConfig(updated);
       setQrTemplate(normalizeSepayQrTemplate(updated.qrTemplate));
@@ -359,7 +418,7 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
       setNewOauthClientSecret('');
       setNewUserApiToken('');
       await loadState(true);
-      showToast('success', 'Đã lưu cấu hình SePay & Giá Verify Tài Khoản');
+      showToast('success', 'Đã lưu cấu hình SePay, Giá Verify & Voucher');
     } catch (err: any) {
       showToast('error', 'Lưu cấu hình thất bại', err?.message);
     } finally {
@@ -393,6 +452,7 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
         ...(oauthClientId.trim() ? { oauthClientId: oauthClientId.trim() } : {}),
         userApiToken: token,
         packages,
+        vouchers,
       });
       setConfig(updated);
       setNewUserApiToken('');
@@ -427,6 +487,7 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
         ...(oauthClientId.trim() ? { oauthClientId: oauthClientId.trim() } : {}),
         clearUserApiToken: true,
         packages,
+        vouchers,
       });
       setConfig(updated);
       setApiTokenTestResult(null);
@@ -489,28 +550,176 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
     );
   };
 
-  const handleSelectTargetUser = (uid: string) => {
-    setCustomTargetUid(uid);
-    const found = users.find(u => u.uid === uid);
-    if (found) {
-      setCustomUserName(found.organizationName || found.displayName || found.email || 'Khách hàng');
-      setCustomUserEmail(found.email || '');
+  const resetVoucherForm = () => {
+    setEditingVoucherId(null);
+    setVCode('');
+    setVName('');
+    setVDesc('');
+    setVDiscountType('percent');
+    setVDiscountValue('20');
+    setVMaxDiscountVnd('');
+    setVMinOrderAmountVnd('');
+    setVClaimStartTime('08:00');
+    setVClaimEndTime('22:00');
+    setVValidFrom('');
+    setVValidTo('');
+    setVAppliesTo('all');
+    setVUsageLimit('');
+    setVIsActive(true);
+  };
+
+  const persistVouchersList = async (nextList: SepayVoucherConfig[], successMsg: string) => {
+    setSavingVouchers(true);
+    try {
+      const updated = await saveAdminSepayConfig({
+        enabled,
+        bankCode,
+        bankName,
+        accountNumber,
+        accountHolder,
+        subAccount,
+        orderPrefix: orderPrefix.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'TYT',
+        orderSuffixMinLength,
+        orderSuffixMaxLength,
+        orderSuffixType: 'integer',
+        webhookUrl,
+        qrTemplate,
+        authType,
+        ...(oauthClientId.trim() ? { oauthClientId: oauthClientId.trim() } : {}),
+        packages,
+        vouchers: nextList,
+      });
+      setConfig(updated);
+      setVouchers(updated.vouchers || nextList);
+      showToast('success', successMsg);
+    } catch (err: any) {
+      showToast('error', 'Không thể lưu Voucher', err?.message);
+    } finally {
+      setSavingVouchers(false);
     }
+  };
+
+  const handleSaveVoucherItem = async () => {
+    const cleanCode = vCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+    if (cleanCode.length < 2) {
+      showToast('warning', 'Mã Voucher phải có ít nhất 2 ký tự (A-Z, 0-9).');
+      return;
+    }
+    if (!vName.trim()) {
+      showToast('warning', 'Vui lòng nhập tên ưu đãi (Voucher).');
+      return;
+    }
+    const rawVal = Math.round(Number(vDiscountValue) || 0);
+    if (rawVal <= 0) {
+      showToast('warning', 'Giá trị giảm phải lớn hơn 0.');
+      return;
+    }
+    if (vDiscountType === 'percent' && (rawVal < 1 || rawVal > 99)) {
+      showToast('warning', 'Phần trăm giảm giá hợp lệ từ 1% đến 99%.');
+      return;
+    }
+    const duplicate = vouchers.find(v => v.code === cleanCode && v.id !== editingVoucherId);
+    if (duplicate) {
+      showToast('warning', `Mã voucher ${cleanCode} đã tồn tại.`);
+      return;
+    }
+
+    const nextItem: SepayVoucherConfig = {
+      id: editingVoucherId || `voucher_${cleanCode.toLowerCase()}_${Date.now().toString(36)}`,
+      code: cleanCode,
+      name: vName.trim(),
+      description: vDesc.trim(),
+      discountType: vDiscountType,
+      discountValue:
+        vDiscountType === 'percent'
+          ? Math.max(1, Math.min(99, rawVal))
+          : Math.max(1000, rawVal),
+      ...(vDiscountType === 'percent' && Number(vMaxDiscountVnd) > 0
+        ? { maxDiscountVnd: Math.max(1000, Math.round(Number(vMaxDiscountVnd))) }
+        : {}),
+      ...(Number(vMinOrderAmountVnd) > 0
+        ? { minOrderAmountVnd: Math.round(Number(vMinOrderAmountVnd)) }
+        : {}),
+      claimStartTime: vClaimStartTime || '00:00',
+      claimEndTime: vClaimEndTime || '23:59',
+      ...(vValidFrom ? { validFrom: vValidFrom } : {}),
+      ...(vValidTo ? { validTo: vValidTo } : {}),
+      appliesTo: vAppliesTo,
+      ...(Number(vUsageLimit) > 0 ? { usageLimit: Math.round(Number(vUsageLimit)) } : {}),
+      isActive: vIsActive,
+    };
+
+    const nextList = editingVoucherId
+      ? vouchers.map(v => (v.id === editingVoucherId ? nextItem : v))
+      : [nextItem, ...vouchers];
+
+    await persistVouchersList(
+      nextList,
+      editingVoucherId ? `Đã cập nhật Voucher ${cleanCode}` : `Đã tạo Voucher mới ${cleanCode}`
+    );
+    resetVoucherForm();
+  };
+
+  const handleEditVoucher = (v: SepayVoucherConfig) => {
+    setEditingVoucherId(v.id);
+    setVCode(v.code);
+    setVName(v.name);
+    setVDesc(v.description || '');
+    setVDiscountType(v.discountType);
+    setVDiscountValue(String(v.discountValue));
+    setVMaxDiscountVnd(v.maxDiscountVnd ? String(v.maxDiscountVnd) : '');
+    setVMinOrderAmountVnd(v.minOrderAmountVnd ? String(v.minOrderAmountVnd) : '');
+    setVClaimStartTime(v.claimStartTime || '00:00');
+    setVClaimEndTime(v.claimEndTime || '23:59');
+    setVValidFrom(v.validFrom || '');
+    setVValidTo(v.validTo || '');
+    setVAppliesTo(v.appliesTo || 'all');
+    setVUsageLimit(v.usageLimit ? String(v.usageLimit) : '');
+    setVIsActive(v.isActive !== false);
+  };
+
+  const handleToggleVoucherActive = async (v: SepayVoucherConfig) => {
+    const nextList = vouchers.map(item =>
+      item.id === v.id ? { ...item, isActive: !item.isActive } : item
+    );
+    await persistVouchersList(
+      nextList,
+      `Đã ${v.isActive ? 'tạm ngưng' : 'kích hoạt'} Voucher ${v.code}`
+    );
+  };
+
+  const handleDeleteVoucher = async (v: SepayVoucherConfig) => {
+    const nextList = vouchers.filter(item => item.id !== v.id);
+    await persistVouchersList(nextList, `Đã xóa Voucher ${v.code}`);
+    if (editingVoucherId === v.id) resetVoucherForm();
+  };
+
+  const toggleTargetUid = (uid: string) => {
+    setSelectedTargetUids(prev =>
+      prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]
+    );
   };
 
   const handleCreateCustomOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     const amountNum = Math.max(1000, Math.round(Number(customAmountVnd) || 0));
-    if (!customTargetUid.trim() || !customUserName.trim()) {
-      showToast('warning', 'Vui lòng chọn hoặc nhập thông tin tài khoản nhận đơn');
+    const targets = selectedTargetUids
+      .map(uid => users.find(u => u.uid === uid))
+      .filter((u): u is UserProfile => Boolean(u))
+      .map(u => ({
+        uid: u.uid,
+        userName: (u.organizationName || u.displayName || u.email || 'Khách hàng').trim(),
+        userEmail: u.email || undefined,
+      }));
+
+    if (targets.length === 0) {
+      showToast('warning', 'Vui lòng chọn ít nhất 1 tài khoản nhận đơn');
       return;
     }
     setCreatingOrder(true);
     try {
-      await createAdminCustomPaymentOrder({
-        uid: customTargetUid.trim(),
-        userName: customUserName.trim(),
-        userEmail: customUserEmail.trim() || undefined,
+      const res = await createAdminBatchCustomPaymentOrders({
+        targets,
         packageId: customOrderType === 'vip_package' ? customPackageId : 'custom_order',
         packageName: customPackageName.trim(),
         orderType: customOrderType,
@@ -518,14 +727,51 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
         durationDays: Math.max(0, Math.round(Number(customDurationDays) || 0)),
         adminNote: customNote.trim() || undefined,
       });
-      showToast('success', 'Đã tạo đơn hàng cấu hình số tiền riêng', formatVnd(amountNum));
+      showToast(
+        'success',
+        `Đã tạo ${res.count} đơn hàng cấu hình số tiền riêng (${formatVnd(amountNum)}/đơn)`
+      );
       setCreateOrderOpen(false);
       setCustomNote('');
       await loadState(true);
+      if (sendGmailAfterBatch && isGmailConnected && res.orders.length > 0) {
+        setPendingBatchEmailOrders(res.orders);
+      }
     } catch (err: any) {
       showToast('error', 'Không thể tạo đơn hàng', err?.message);
     } finally {
       setCreatingOrder(false);
+    }
+  };
+
+  const handleConfirmSendBatchEmails = async () => {
+    if (!pendingBatchEmailOrders || pendingBatchEmailOrders.length === 0) return;
+    setSendingBatchEmails(true);
+    let okCount = 0;
+    try {
+      for (const ord of pendingBatchEmailOrders) {
+        if (!ord.userEmail) continue;
+        const r = await sendNotificationEmailByEvent(
+          'custom_order_created',
+          {
+            uid: ord.uid,
+            userName: ord.userName,
+            userEmail: ord.userEmail,
+            orderCode: ord.orderCode,
+            packageName: ord.packageName,
+            amount: formatVnd(ord.amountVnd),
+            description: ord.adminNote || ord.description,
+          },
+          { userEmail: ord.userEmail }
+        );
+        if (r.sent) okCount++;
+      }
+      showToast('success', `Đã gửi thông báo Gmail thành công cho ${okCount}/${pendingBatchEmailOrders.length} đơn hàng.`);
+      setPendingBatchEmailOrders(null);
+    } catch (err: any) {
+      showToast('error', 'Lỗi gửi Gmail thông báo đơn hàng', err?.message);
+    } finally {
+      setSendingBatchEmails(false);
     }
   };
 
@@ -726,8 +972,8 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
           <button
             type="button"
             onClick={() => {
-              if (!customTargetUid && users.length > 0) {
-                handleSelectTargetUser(users[0].uid);
+              if (selectedTargetUids.length === 0 && users.length > 0) {
+                setSelectedTargetUids([users[0].uid]);
               }
               setCreateOrderOpen(true);
             }}
@@ -1560,6 +1806,307 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
         </div>
       </form>
 
+      {/* Section 3B: Voucher & Claim Time Window Manager */}
+      <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <Ticket className="w-5 h-5 text-amber-500" />
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                3B. Quản Lý Ưu Đãi (Voucher) &amp; Khung Giờ Nhận
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Người dùng xem &amp; nhận voucher theo khung giờ Việt Nam tại tab con <strong>Ưu đãi (Voucher)</strong> trong mục Xác minh tài khoản.
+              </p>
+            </div>
+          </div>
+          {editingVoucherId && (
+            <button
+              type="button"
+              onClick={resetVoucherForm}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+            >
+              Hủy sửa
+            </button>
+          )}
+        </div>
+
+        {/* Add / Edit Voucher Form */}
+        <div className="p-4 rounded-xl bg-amber-50/50 dark:bg-amber-950/10 border border-amber-200/80 dark:border-amber-900/40 space-y-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Mã Voucher *
+              </label>
+              <input
+                type="text"
+                value={vCode}
+                onChange={e => setVCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+                placeholder="VD: GIAM20, TET2026"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold uppercase"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Tên ưu đãi hiển thị *
+              </label>
+              <input
+                type="text"
+                value={vName}
+                onChange={e => setVName(e.target.value)}
+                placeholder="VD: Giảm 20% phí xác minh khung giờ vàng"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Áp dụng cho
+              </label>
+              <select
+                value={vAppliesTo}
+                onChange={e => setVAppliesTo(e.target.value as SepayVoucherAppliesTo)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+              >
+                <option value="all">Tất cả đơn hàng</option>
+                <option value="vip_package">Gói Verify Tài Khoản</option>
+                <option value="custom_order">Đơn hàng Admin tạo</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Loại giảm giá
+              </label>
+              <select
+                value={vDiscountType}
+                onChange={e => setVDiscountType(e.target.value as SepayVoucherDiscountType)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+              >
+                <option value="percent">Giảm theo %</option>
+                <option value="fixed_vnd">Giảm số tiền (VND)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                {vDiscountType === 'percent' ? '% Giảm (1-99) *' : 'Số tiền giảm (VND) *'}
+              </label>
+              <input
+                type="number"
+                min={vDiscountType === 'percent' ? 1 : 1000}
+                max={vDiscountType === 'percent' ? 99 : undefined}
+                value={vDiscountValue}
+                onChange={e => setVDiscountValue(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 font-mono font-bold text-emerald-700 dark:text-emerald-300"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Giảm tối đa (VND, tùy chọn)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={1000}
+                disabled={vDiscountType !== 'percent'}
+                value={vMaxDiscountVnd}
+                onChange={e => setVMaxDiscountVnd(e.target.value)}
+                placeholder={vDiscountType === 'percent' ? 'Không giới hạn' : 'Chỉ dùng cho %'}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono disabled:opacity-50"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Đơn tối thiểu (VND)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={1000}
+                value={vMinOrderAmountVnd}
+                onChange={e => setVMinOrderAmountVnd(e.target.value)}
+                placeholder="0 đ"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Giới hạn lượt nhận
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={vUsageLimit}
+                onChange={e => setVUsageLimit(e.target.value)}
+                placeholder="Không giới hạn"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                <Clock className="w-3 h-3 inline mr-1" />
+                Khung giờ mở nhận (Từ)
+              </label>
+              <input
+                type="time"
+                value={vClaimStartTime}
+                onChange={e => setVClaimStartTime(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                <Clock className="w-3 h-3 inline mr-1" />
+                Khung giờ mở nhận (Đến)
+              </label>
+              <input
+                type="time"
+                value={vClaimEndTime}
+                onChange={e => setVClaimEndTime(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Từ ngày (tùy chọn)
+              </label>
+              <input
+                type="date"
+                value={vValidFrom}
+                onChange={e => setVValidFrom(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Đến ngày (tùy chọn)
+              </label>
+              <input
+                type="date"
+                value={vValidTo}
+                onChange={e => setVValidTo(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-end">
+            <div className="lg:col-span-2">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Mô tả chi tiết điều kiện / lợi ích
+              </label>
+              <input
+                type="text"
+                value={vDesc}
+                onChange={e => setVDesc(e.target.value)}
+                placeholder="VD: Áp dụng cho tài khoản cá nhân và tổ chức nhận trong khung giờ vàng mỗi ngày."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={vIsActive}
+                  onChange={e => setVIsActive(e.target.checked)}
+                  className="rounded text-emerald-600"
+                />
+                <span>Đang mở</span>
+              </label>
+              <button
+                type="button"
+                disabled={savingVouchers}
+                onClick={() => void handleSaveVoucherItem()}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{savingVouchers ? 'Đang lưu...' : editingVoucherId ? 'Cập nhật Voucher' : 'Thêm & Lưu Voucher'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Voucher List */}
+        {vouchers.length === 0 ? (
+          <p className="text-xs text-slate-500 text-center py-4">
+            Chưa có voucher ưu đãi nào. Thêm voucher ở trên để hiển thị cho người dùng trong mục Ưu đãi (Voucher).
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            {vouchers.map(v => (
+              <div
+                key={v.id}
+                className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
+                  v.isActive
+                    ? 'border-amber-200 dark:border-amber-900/50 bg-white dark:bg-slate-900'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 opacity-75'
+                }`}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 font-mono font-extrabold">
+                      <Tag className="w-3.5 h-3.5" />
+                      {v.code}
+                    </span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                      {v.discountType === 'percent'
+                        ? `Giảm ${v.discountValue}%${v.maxDiscountVnd ? ` (tối đa ${formatVnd(v.maxDiscountVnd)})` : ''}`
+                        : `Giảm ${formatVnd(v.discountValue)}`}
+                    </span>
+                  </div>
+                  <p className="font-bold text-sm text-slate-900 dark:text-white">{v.name}</p>
+                  {v.description && <p className="text-slate-500 dark:text-slate-400">{v.description}</p>}
+                  <div className="flex flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-300 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                      Khung giờ nhận: <strong>{v.claimStartTime} – {v.claimEndTime}</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                      {v.appliesTo === 'vip_package'
+                        ? 'Chỉ gói Verify'
+                        : v.appliesTo === 'custom_order'
+                        ? 'Chỉ đơn Admin'
+                        : 'Mọi đơn hàng'}
+                    </span>
+                    {v.usageLimit && (
+                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                        Đã nhận: {v.claimedCount || 0}/{v.usageLimit}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => handleEditVoucher(v)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Sửa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleVoucherActive(v)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/30"
+                  >
+                    {v.isActive ? 'Tạm ngưng' : 'Mở lại'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteVoucher(v)}
+                    className="px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-900/50 font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                  >
+                    Xóa
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Send Test Webhook & SePay Log Inspector */}
       <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
@@ -2277,14 +2824,20 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
         )}
       </div>
 
-      {/* Create Custom Order Modal */}
+      {/* Create Custom Order Modal (Multi-Select / Batch Support) */}
       {createOrderOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-lg md:max-w-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-2xl md:max-w-3xl p-6 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Tạo Đơn Hàng Cấu Hình Số Tiền Riêng (Admin)
-              </h3>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-emerald-600" />
+                  Tạo Đơn Hàng Cấu Hình Số Tiền Riêng (Hàng Loạt)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Có thể chọn 1 tài khoản, nhiều tài khoản hoặc chọn tất cả để phát hành đơn hàng cùng lúc.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setCreateOrderOpen(false)}
@@ -2294,25 +2847,140 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
               </button>
             </div>
 
-            <form onSubmit={handleCreateCustomOrder} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Chọn tài khoản nhận đơn *
+            <form onSubmit={handleCreateCustomOrder} className="space-y-4 text-xs">
+              {/* Multi-Select Account Picker */}
+              <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                    <span>Chọn tài khoản nhận đơn *</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold">
+                      Đã chọn {selectedTargetUids.length}/{users.length}
+                    </span>
                   </label>
-                  <select
-                    value={customTargetUid}
-                    onChange={e => handleSelectTargetUser(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  >
-                    {users.map(u => (
-                      <option key={u.uid} value={u.uid}>
-                        {(u.organizationName || u.displayName || u.email || u.uid)} ({u.email || u.role})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedTargetUids(prev => {
+                          const set = new Set(prev);
+                          filteredTargetUsers.forEach(u => set.add(u.uid));
+                          return Array.from(set);
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold"
+                    >
+                      Chọn tất cả đang lọc ({filteredTargetUsers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedTargetUids(
+                          users.filter(u => !verifiedUidSet.has(u.uid)).map(u => u.uid)
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                    >
+                      Chọn chưa Verify
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTargetUids(users.map(u => u.uid))}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                    >
+                      Chọn tất cả
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTargetUids([])}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 font-semibold"
+                    >
+                      Bỏ chọn
+                    </button>
+                  </div>
                 </div>
 
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={targetUserSearch}
+                      onChange={e => setTargetUserSearch(e.target.value)}
+                      placeholder="Tìm theo tên, email, tổ chức, UID..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {([
+                      { id: 'all', label: 'Tất cả' },
+                      { id: 'unverified', label: 'Chưa Verify' },
+                      { id: 'verified', label: 'Đã Verify' },
+                      { id: 'org', label: 'Doanh nghiệp / Tổ chức' },
+                    ] as const).map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setTargetUserFilter(tab.id)}
+                        className={`px-2.5 py-1.5 rounded-xl font-bold border transition-colors ${
+                          targetUserFilter === tab.id
+                            ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-600 dark:border-sky-500'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  {filteredTargetUsers.length === 0 ? (
+                    <p className="text-center text-slate-400 py-5">Không có tài khoản nào phù hợp bộ lọc.</p>
+                  ) : (
+                    filteredTargetUsers.map(u => {
+                      const checked = selectedTargetUids.includes(u.uid);
+                      const isVerified = verifiedUidSet.has(u.uid);
+                      return (
+                        <label
+                          key={u.uid}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 ${
+                            checked ? 'bg-emerald-50/60 dark:bg-emerald-950/20' : ''
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleTargetUid(u.uid)}
+                              className="w-4 h-4 rounded accent-emerald-600 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-900 dark:text-white truncate">
+                                {u.organizationName || u.displayName || u.email || u.uid}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {u.email || u.uid} · {u.role}
+                              </p>
+                            </div>
+                          </div>
+                          {isVerified ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[10px] font-bold shrink-0">
+                              <BadgeCheck className="w-3 h-3" />
+                              Đã Verify
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] font-semibold shrink-0">
+                              Chưa Verify
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Loại đơn hàng
@@ -2322,13 +2990,11 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
                     onChange={e => setCustomOrderType(e.target.value as any)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   >
+                    <option value="custom_order">Đơn hàng dịch vụ / cấu hình riêng (tài khoản đã Verify vẫn thấy &amp; thanh toán được)</option>
                     <option value="vip_package">Mở khóa / Gia hạn Verify Tài Khoản</option>
-                    <option value="custom_order">Đơn hàng dịch vụ tùy chỉnh</option>
                   </select>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Tên gói / Dịch vụ hiển thị *
@@ -2341,7 +3007,9 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
                   />
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -2371,34 +3039,34 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
                     />
                   </div>
                 </div>
-              </div>
 
-              {customOrderType === 'vip_package' && packages.length > 0 && (
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Áp dụng mẫu Verify Tài Khoản
-                  </label>
-                  <select
-                    value={customPackageId}
-                    onChange={e => {
-                      const id = e.target.value;
-                      setCustomPackageId(id);
-                      const pkg = packages.find(p => p.id === id);
-                      if (pkg) {
-                        setCustomPackageName(pkg.name);
-                        setCustomDurationDays(String(pkg.durationDays));
-                      }
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  >
-                    {packages.map(p => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} (Mặc định {formatVnd(p.priceVnd)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+                {customOrderType === 'vip_package' && packages.length > 0 && (
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Áp dụng mẫu Verify Tài Khoản
+                    </label>
+                    <select
+                      value={customPackageId}
+                      onChange={e => {
+                        const id = e.target.value;
+                        setCustomPackageId(id);
+                        const pkg = packages.find(p => p.id === id);
+                        if (pkg) {
+                          setCustomPackageName(pkg.name);
+                          setCustomDurationDays(String(pkg.durationDays));
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    >
+                      {packages.map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} (Mặc định {formatVnd(p.priceVnd)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -2408,10 +3076,25 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
                   type="text"
                   value={customNote}
                   onChange={e => setCustomNote(e.target.value)}
-                  placeholder="Ví dụ: Ưu đãi Doanh nghiệp liên kết, miễn/giảm phí Verify..."
+                  placeholder="Ví dụ: Phí dịch vụ mở rộng, ưu đãi doanh nghiệp liên kết..."
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </div>
+
+              {isGmailConnected && (
+                <label className="flex items-center gap-2 p-2.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendGmailAfterBatch}
+                    onChange={e => setSendGmailAfterBatch(e.target.checked)}
+                    className="rounded accent-rose-600"
+                  />
+                  <Mail className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span className="font-semibold text-rose-800 dark:text-rose-200">
+                    Gửi thông báo về Gmail cho các tài khoản được tạo đơn (sẽ hỏi xác nhận trước khi gửi)
+                  </span>
+                </label>
+              )}
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
@@ -2423,13 +3106,49 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
                 </button>
                 <button
                   type="submit"
-                  disabled={creatingOrder}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                  disabled={creatingOrder || selectedTargetUids.length === 0}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold cursor-pointer"
                 >
-                  {creatingOrder ? 'Đang tạo...' : 'Tạo đơn & Sinh mã QR SePay'}
+                  {creatingOrder
+                    ? 'Đang tạo...'
+                    : `Tạo ${selectedTargetUids.length} đơn & Sinh mã QR SePay`}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Explicit Confirmation Modal Before Batch Gmail Notification */}
+      {pendingBatchEmailOrders && pendingBatchEmailOrders.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-md p-6 space-y-4">
+            <h4 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Mail className="w-5 h-5 text-rose-600" />
+              Xác nhận gửi Gmail thông báo đơn hàng mới
+            </h4>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Hệ thống sẽ gửi email theo Template <strong>Admin tạo đơn hàng cấu hình riêng</strong> tới{' '}
+              <strong>{pendingBatchEmailOrders.filter(o => o.userEmail).length}</strong> tài khoản có địa chỉ email hợp lệ.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingBatchEmailOrders(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+              >
+                Bỏ qua
+              </button>
+              <button
+                type="button"
+                disabled={sendingBatchEmails}
+                onClick={() => void handleConfirmSendBatchEmails()}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {sendingBatchEmails ? 'Đang gửi...' : 'Xác nhận gửi Gmail'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -625,6 +625,9 @@ export interface BackupItem {
     userDevicesCount?: number;
     bhxhServerConfigCount?: number;
     aiServerConfigCount?: number;
+    paymentOrdersCount?: number;
+    sepayWebhooksCount?: number;
+    sepayServerConfigCount?: number;
     referralCodesCount?: number;
     userReferralLinksCount?: number;
     referralTrackingCount?: number;
@@ -1107,6 +1110,7 @@ export interface SystemSettings {
   cccdLookupEnabled?: boolean;
   epidemicMapButtonVisible?: boolean; // Admin bật/tắt nút "Xem bản đồ dịch bệnh" cho tất cả đối tượng
   sepayConfig?: SepayPublicConfig;
+  gmailNotificationSettings?: GmailNotificationSettings;
   updatedAt?: string;
 }
 
@@ -1426,6 +1430,48 @@ export interface VipPackageConfig {
   features: string[];
 }
 
+export type SepayVoucherDiscountType = 'percent' | 'fixed_vnd';
+
+export type SepayVoucherAppliesTo = 'all' | 'vip_package' | 'custom_order';
+
+export interface SepayVoucherConfig {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  discountType: SepayVoucherDiscountType;
+  discountValue: number;
+  maxDiscountVnd?: number;
+  minOrderAmountVnd?: number;
+  claimStartTime: string; // HH:mm in Asia/Ho_Chi_Minh (e.g. "08:00")
+  claimEndTime: string;   // HH:mm in Asia/Ho_Chi_Minh (e.g. "22:00")
+  validFrom?: string;     // Optional YYYY-MM-DD
+  validTo?: string;       // Optional YYYY-MM-DD
+  appliesTo: SepayVoucherAppliesTo;
+  usageLimit?: number;
+  claimedCount?: number;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UserClaimedVoucher {
+  id: string;
+  uid: string;
+  voucherId: string;
+  code: string;
+  name: string;
+  description: string;
+  discountType: SepayVoucherDiscountType;
+  discountValue: number;
+  maxDiscountVnd?: number;
+  minOrderAmountVnd?: number;
+  appliesTo: SepayVoucherAppliesTo;
+  claimedAt: string;
+  usedOrderCode?: string;
+  usedAt?: string;
+}
+
 export interface SepayPublicConfig {
   enabled: boolean;
   bankCode: string;
@@ -1440,6 +1486,7 @@ export interface SepayPublicConfig {
   webhookUrl: string;
   qrTemplate?: SepayBankTemplate;
   packages: VipPackageConfig[];
+  vouchers?: SepayVoucherConfig[];
   verifiedUids?: string[];
   updatedAt?: string;
 }
@@ -1491,6 +1538,10 @@ export interface PaymentOrder {
   packageName: string;
   orderType: 'vip_package' | 'custom_order';
   amountVnd: number;
+  originalAmountVnd?: number;
+  discountVnd?: number;
+  appliedVoucherCode?: string;
+  appliedVoucherName?: string;
   currency: 'VND';
   status: SepayOrderStatus;
   description: string;
@@ -1541,3 +1592,34 @@ export interface VipStatusInfo {
   vipOrderCode?: string;
   source?: 'sepay' | 'admin' | 'none';
 }
+
+export type GmailNotificationEventId =
+  | 'verify_success'
+  | 'register_success'
+  | 'login_success'
+  | 'payment_success'
+  | 'custom_order_created';
+
+export type GmailRecipientMode = 'user_and_support' | 'user_only' | 'support_only';
+
+export interface GmailTemplateItem {
+  eventId: GmailNotificationEventId;
+  label: string;
+  description?: string;
+  enabled: boolean;
+  recipientMode: GmailRecipientMode;
+  subject: string;
+  htmlBody: string;
+  updatedAt?: string;
+}
+
+export interface GmailNotificationSettings {
+  enabled: boolean;
+  supportEmail: string;
+  senderName: string;
+  autoSendOnUserEvents: boolean;
+  templates: Record<GmailNotificationEventId, GmailTemplateItem>;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+

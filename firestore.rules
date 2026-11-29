@@ -879,11 +879,41 @@ service cloud.firestore {
       }
     }
 
+    function isValidSelfPaymentNotification(notificationId) {
+      return isSignedIn() &&
+        notificationId.matches('^pay_[A-Za-z0-9_\\-]{4,40}$') &&
+        request.resource.data.keys().hasAll([
+          'title', 'content', 'targetType', 'targetCccd', 'priority',
+          'createdAt', 'createdBy', 'createdByName', 'pushToDevice',
+          'readByUids', 'readByDeviceIds', 'viewCount'
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          'title', 'content', 'targetType', 'targetCccd', 'targetPhone', 'targetOrgName', 'priority',
+          'createdAt', 'createdBy', 'createdByName', 'pushToDevice',
+          'readByUids', 'readByDeviceIds', 'viewCount', 'orderCode', 'paymentAmountVnd'
+        ]) &&
+        request.resource.data.targetType == 'individual' &&
+        request.resource.data.targetCccd == request.auth.uid &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.priority in ['khan', 'binhthuong'] &&
+        request.resource.data.pushToDevice is bool &&
+        request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 160 &&
+        request.resource.data.content is string && request.resource.data.content.size() >= 1 && request.resource.data.content.size() <= 1000 &&
+        request.resource.data.createdByName is string && request.resource.data.createdByName.size() <= 128 &&
+        request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 64 &&
+        request.resource.data.readByUids is list && request.resource.data.readByUids.size() <= 10 &&
+        request.resource.data.readByDeviceIds is list && request.resource.data.readByDeviceIds.size() <= 10 &&
+        request.resource.data.viewCount is int && request.resource.data.viewCount == 0 &&
+        (!('orderCode' in request.resource.data) || (request.resource.data.orderCode is string && request.resource.data.orderCode.size() <= 64)) &&
+        (!('paymentAmountVnd' in request.resource.data) || (request.resource.data.paymentAmountVnd is number && request.resource.data.paymentAmountVnd >= 0));
+    }
+
     // Targeted Notifications
     match /targetedNotifications/{notificationId} {
       allow get: if isValidId(notificationId);
       allow list: if true;
-      allow create, delete: if isValidId(notificationId) && isStaff();
+      allow create: if isValidId(notificationId) && (isStaff() || isValidSelfPaymentNotification(notificationId));
+      allow delete: if isValidId(notificationId) && isStaff();
       allow update: if isValidId(notificationId) && (
         isStaff() || (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByUids', 'readByDeviceIds', 'viewCount']) &&
@@ -1504,13 +1534,13 @@ service cloud.firestore {
       allow delete: if isValidId(pairCode) && (isSignedIn() || isAdmin());
     }
 
-    // SePay Payment Orders
+    // SePay Payment Orders (Admins only may delete so user verification state cannot be tampered with)
     match /paymentOrders/{orderCode} {
       allow get: if isValidId(orderCode);
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && request.resource.data.uid == request.auth.uid));
       allow update: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
-      allow delete: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow delete: if isValidId(orderCode) && isAdmin();
     }
 
     // SePay Webhook Logs (Admins full access; webhook listener create)
@@ -1519,6 +1549,12 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(webhookId);
       allow update, delete: if isValidId(webhookId) && isAdmin();
+    }
+
+    // Admin-only full SePay state, API keys, VIP registry & voucher claims
+    match /adminSepayState/{docId} {
+      allow get, create, update, delete: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
     }
   }
 }

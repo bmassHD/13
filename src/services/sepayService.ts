@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   setDoc,
@@ -9,6 +10,10 @@ import {
   orderBy,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
+
+function stripUndefined<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val));
+}
 import type {
   PaymentOrder,
   SepayAdminConfig,
@@ -16,7 +21,9 @@ import type {
   SepayAuthType,
   SepayBankTemplate,
   SepayPublicConfig,
+  SepayVoucherConfig,
   SepayWebhookLog,
+  UserClaimedVoucher,
   VipPackageConfig,
   VipStatusInfo,
 } from '../types';
@@ -238,6 +245,7 @@ export async function fetchMyPaymentOrders(expectedUid?: string): Promise<{
 export async function createVipPaymentOrder(params: {
   packageId: string;
   userName?: string;
+  voucherCode?: string;
 }): Promise<{ order: PaymentOrder; config: SepayPublicConfig }> {
   const headers = await getAuthHeaders();
   const resp = await fetch('/api/sepay/orders', {
@@ -263,6 +271,79 @@ export async function createVipPaymentOrder(params: {
       const updated = [data.order, ...existing.filter(o => o.orderCode !== data.order.orderCode)];
       writeUidCachedOrders(ownerUid, updated);
     }
+  }
+  return data;
+}
+
+export async function fetchMyVouchers(): Promise<{
+  ok: true;
+  vouchers: SepayVoucherConfig[];
+  claimed: UserClaimedVoucher[];
+  serverTimeVn: string;
+  serverDateVn: string;
+  serverHhmmVn: string;
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/vouchers', {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function claimSepayVoucher(params: {
+  voucherId?: string;
+  code?: string;
+}): Promise<{
+  ok: true;
+  claim: UserClaimedVoucher;
+  claimed: UserClaimedVoucher[];
+  vouchers: SepayVoucherConfig[];
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/claim-voucher', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse(resp);
+}
+
+export async function applyVoucherToOrder(params: {
+  orderCode: string;
+  voucherCode: string;
+}): Promise<{
+  ok: true;
+  order: PaymentOrder;
+  claimed: UserClaimedVoucher[];
+}> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/apply-voucher', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const data = await parseJsonResponse<{
+    ok: true;
+    order: PaymentOrder;
+    claimed: UserClaimedVoucher[];
+  }>(resp);
+  if (data?.order) {
+    try {
+      await setDoc(doc(db, 'paymentOrders', data.order.orderCode), {
+        ...data.order,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+      const ownerUid = data.order.uid || auth.currentUser?.uid || '';
+      if (ownerUid) {
+        const existing = readUidCachedOrders(ownerUid);
+        const updated = existing.some(o => o.orderCode === data.order.orderCode)
+          ? existing.map(o => (o.orderCode === data.order.orderCode ? data.order : o))
+          : [data.order, ...existing];
+        writeUidCachedOrders(ownerUid, updated);
+      }
+    } catch {}
   }
   return data;
 }
@@ -318,6 +399,52 @@ export interface SepayVipRecord {
   updatedAt: string;
 }
 
+export async function syncSepayConfigToFirebase(): Promise<void> {
+  if (!auth.currentUser) return;
+  try {
+    const headers = await getAuthHeaders();
+    const [exportRes, pubCfg] = await Promise.all([
+      fetch('/api/sepay/admin-backup-export', {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+      })
+        .then(r => r.json().catch(() => null))
+        .catch(() => null),
+      fetchPublicSepayConfig().catch(() => null),
+    ]);
+
+    const nowIso = new Date().toISOString();
+    if (exportRes?.ok && exportRes?.record) {
+      await setDoc(
+        doc(db, 'adminSepayState', 'config'),
+        stripUndefined({
+          id: 'config',
+          config: exportRes.record.config || {},
+          vips: exportRes.record.vips || {},
+          claimedVouchers: exportRes.record.claimedVouchers || {},
+          updatedAt: nowIso,
+          updatedBy: auth.currentUser?.email || auth.currentUser?.uid || 'admin',
+        }),
+        { merge: true }
+      );
+    }
+
+    if (pubCfg) {
+      await setDoc(
+        doc(db, 'systemSettings', 'general'),
+        stripUndefined({
+          sepayConfig: pubCfg,
+          updatedAt: nowIso,
+        }),
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    console.warn('Sync SePay config to Firebase non-blocking warning:', err);
+  }
+}
+
 export async function fetchAdminSepayState(): Promise<{
   config: SepayAdminConfig;
   orders: PaymentOrder[];
@@ -330,7 +457,7 @@ export async function fetchAdminSepayState(): Promise<{
     headers,
     cache: 'no-store',
   });
-  const data = await parseJsonResponse<{
+  let data = await parseJsonResponse<{
     ok: true;
     config: SepayAdminConfig;
     orders: PaymentOrder[];
@@ -338,42 +465,279 @@ export async function fetchAdminSepayState(): Promise<{
     vips: SepayVipRecord[];
   }>(resp);
 
-  // Merge Firestore paymentOrders to guarantee admin sees all orders even across server restarts
+  // Merge Firestore paymentOrders & sepayWebhooks + auto-hydrate backend if cold-started
+  let firestoreOrders: PaymentOrder[] = [];
+  let firestoreWebhooks: SepayWebhookLog[] = [];
+  let firestoreAdminState: Record<string, any> | null = null;
+
   try {
-    const snap = await getDocs(collection(db, 'paymentOrders'));
-    const firestoreOrders = snap.docs.map(d => d.data() as PaymentOrder);
-    const orderMap = new Map<string, PaymentOrder>();
-    for (const ord of [...(data.orders || []), ...firestoreOrders]) {
-      if (!ord || !ord.orderCode) continue;
-      const existing = orderMap.get(ord.orderCode);
-      if (!existing || (ord.status === 'paid' && existing.status !== 'paid')) {
-        orderMap.set(ord.orderCode, ord);
-      }
-    }
-    data.orders = Array.from(orderMap.values()).sort((a, b) =>
-      new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-    );
+    const [ordSnap, whSnap, cfgSnap] = await Promise.all([
+      getDocs(collection(db, 'paymentOrders')).catch(() => null),
+      getDocs(collection(db, 'sepayWebhooks')).catch(() => null),
+      getDoc(doc(db, 'adminSepayState', 'config')).catch(() => null),
+    ]);
+    if (ordSnap) firestoreOrders = ordSnap.docs.map(d => d.data() as PaymentOrder);
+    if (whSnap) firestoreWebhooks = whSnap.docs.map(d => d.data() as SepayWebhookLog);
+    if (cfgSnap && cfgSnap.exists()) firestoreAdminState = cfgSnap.data() as Record<string, any>;
   } catch (fsErr) {
-    console.warn('Admin Firestore merge warning:', fsErr);
+    console.warn('Admin Firestore preload warning:', fsErr);
   }
 
-  // Merge persistent webhook logs from Firestore
-  try {
-    const whSnap = await getDocs(collection(db, 'sepayWebhooks'));
-    const firestoreWebhooks = whSnap.docs.map(d => d.data() as SepayWebhookLog);
-    const whMap = new Map<string, SepayWebhookLog>();
-    for (const w of [...(data.webhooks || []), ...firestoreWebhooks]) {
-      if (!w || !w.id) continue;
-      whMap.set(w.id, w);
+  const serverMissingSecrets =
+    !data.config.hasApiKey &&
+    !data.config.hasHmacSecret &&
+    !data.config.hasOauthClientSecret &&
+    !data.config.hasUserApiToken;
+  const serverMissingOrders = (data.orders || []).length < firestoreOrders.length;
+  const serverMissingWebhooks = (data.webhooks || []).length < firestoreWebhooks.length;
+
+  if (
+    firestoreAdminState ||
+    serverMissingOrders ||
+    serverMissingWebhooks
+  ) {
+    if (serverMissingSecrets || serverMissingOrders || serverMissingWebhooks) {
+      try {
+        const hydrateRes = await fetch('/api/sepay/admin-backup-restore', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            mergeOnly: true,
+            record: {
+              ...(firestoreAdminState?.config ? { config: firestoreAdminState.config } : {}),
+              ...(firestoreAdminState?.vips ? { vips: firestoreAdminState.vips } : {}),
+              ...(firestoreAdminState?.claimedVouchers
+                ? { claimedVouchers: firestoreAdminState.claimedVouchers }
+                : {}),
+              orders: firestoreOrders,
+              webhooks: firestoreWebhooks,
+            },
+          }),
+        });
+        if (hydrateRes.ok) {
+          const refreshed = await fetch('/api/sepay/admin-state', {
+            method: 'GET',
+            headers,
+            cache: 'no-store',
+          });
+          if (refreshed.ok) {
+            data = await parseJsonResponse(refreshed);
+          }
+        }
+      } catch {}
     }
-    data.webhooks = Array.from(whMap.values()).sort((a, b) =>
-      new Date(b.receivedAt || 0).getTime() - new Date(a.receivedAt || 0).getTime()
-    );
-  } catch (fsErr) {
-    console.warn('Admin Firestore webhooks merge warning:', fsErr);
+  }
+
+  const orderMap = new Map<string, PaymentOrder>();
+  for (const ord of [...(data.orders || []), ...firestoreOrders]) {
+    if (!ord || !ord.orderCode) continue;
+    const existing = orderMap.get(ord.orderCode);
+    if (!existing || (ord.status === 'paid' && existing.status !== 'paid')) {
+      orderMap.set(ord.orderCode, ord);
+    }
+  }
+  data.orders = Array.from(orderMap.values()).sort(
+    (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+  );
+
+  // Sync any server orders missing in Firestore back to Firestore
+  const fsOrderCodes = new Set(firestoreOrders.map(o => o.orderCode));
+  for (const ord of data.orders) {
+    if (ord.orderCode && !fsOrderCodes.has(ord.orderCode)) {
+      void setDoc(doc(db, 'paymentOrders', ord.orderCode), stripUndefined(ord), { merge: true }).catch(() => {});
+    }
+  }
+
+  const whMap = new Map<string, SepayWebhookLog>();
+  for (const w of [...(data.webhooks || []), ...firestoreWebhooks]) {
+    if (!w || !w.id) continue;
+    whMap.set(w.id, w);
+  }
+  data.webhooks = Array.from(whMap.values()).sort(
+    (a, b) => new Date(b.receivedAt || 0).getTime() - new Date(a.receivedAt || 0).getTime()
+  );
+
+  // Sync any server webhooks missing in Firestore back to Firestore
+  const fsWhIds = new Set(firestoreWebhooks.map(w => w.id));
+  for (const w of data.webhooks) {
+    if (w.id && !fsWhIds.has(w.id)) {
+      void setDoc(doc(db, 'sepayWebhooks', w.id), stripUndefined(w), { merge: true }).catch(() => {});
+    }
   }
 
   return data;
+}
+
+export async function exportSepayServerConfigForBackup(): Promise<any[]> {
+  if (!auth.currentUser) return [];
+  const headers = await getAuthHeaders();
+  let serverRecord: Record<string, any> | null = null;
+  try {
+    const res = await fetch('/api/sepay/admin-backup-export', {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const json = await res.json().catch(() => null);
+      if (json?.ok && json?.record) {
+        serverRecord = json.record;
+      }
+    }
+  } catch {}
+
+  let fsAdminState: Record<string, any> | null = null;
+  let fsOrders: PaymentOrder[] = [];
+  let fsWebhooks: SepayWebhookLog[] = [];
+  try {
+    const [cfgSnap, ordSnap, whSnap] = await Promise.all([
+      getDoc(doc(db, 'adminSepayState', 'config')).catch(() => null),
+      getDocs(collection(db, 'paymentOrders')).catch(() => null),
+      getDocs(collection(db, 'sepayWebhooks')).catch(() => null),
+    ]);
+    if (cfgSnap && cfgSnap.exists()) fsAdminState = cfgSnap.data() as Record<string, any>;
+    if (ordSnap) fsOrders = ordSnap.docs.map(d => d.data() as PaymentOrder);
+    if (whSnap) fsWebhooks = whSnap.docs.map(d => d.data() as SepayWebhookLog);
+  } catch {}
+
+  if (!serverRecord && !fsAdminState && fsOrders.length === 0 && fsWebhooks.length === 0) {
+    return [];
+  }
+
+  const mergedConfig = {
+    ...(fsAdminState?.config || {}),
+    ...(serverRecord?.config || {}),
+    apiKey: serverRecord?.config?.apiKey || fsAdminState?.config?.apiKey || '',
+    hmacSecret: serverRecord?.config?.hmacSecret || fsAdminState?.config?.hmacSecret || '',
+    oauthClientId: serverRecord?.config?.oauthClientId || fsAdminState?.config?.oauthClientId || '',
+    oauthClientSecret:
+      serverRecord?.config?.oauthClientSecret || fsAdminState?.config?.oauthClientSecret || '',
+    userApiToken: serverRecord?.config?.userApiToken || fsAdminState?.config?.userApiToken || '',
+  };
+
+  const orderMap = new Map<string, PaymentOrder>();
+  for (const o of [...fsOrders, ...(serverRecord?.orders || [])]) {
+    if (!o?.orderCode) continue;
+    const prev = orderMap.get(o.orderCode);
+    if (!prev || (o.status === 'paid' && prev.status !== 'paid')) {
+      orderMap.set(o.orderCode, o);
+    }
+  }
+  const whMap = new Map<string, SepayWebhookLog>();
+  for (const w of [...fsWebhooks, ...(serverRecord?.webhooks || [])]) {
+    if (w?.id) whMap.set(w.id, w);
+  }
+
+  return [
+    {
+      id: 'default',
+      config: mergedConfig,
+      orders: Array.from(orderMap.values()),
+      webhooks: Array.from(whMap.values()),
+      vips: { ...(fsAdminState?.vips || {}), ...(serverRecord?.vips || {}) },
+      claimedVouchers: {
+        ...(fsAdminState?.claimedVouchers || {}),
+        ...(serverRecord?.claimedVouchers || {}),
+      },
+      exportedAt: new Date().toISOString(),
+    },
+  ];
+}
+
+export async function restoreSepayServerConfigFromBackup(
+  record: Record<string, any>
+): Promise<boolean> {
+  if (!auth.currentUser || !record) return false;
+  let serverOk = false;
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/sepay/admin-backup-restore', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ record }),
+    });
+    serverOk = res.ok;
+  } catch {
+    serverOk = false;
+  }
+
+  // Always persist full admin state & public config into Firestore so backup survives cold starts
+  try {
+    const nowIso = new Date().toISOString();
+    const cfg = record.config || {};
+    await setDoc(
+      doc(db, 'adminSepayState', 'config'),
+      stripUndefined({
+        id: 'config',
+        config: cfg,
+        vips: record.vips || {},
+        claimedVouchers: record.claimedVouchers || {},
+        updatedAt: nowIso,
+        updatedBy: auth.currentUser?.email || auth.currentUser?.uid || 'admin',
+      }),
+      { merge: true }
+    );
+
+    const {
+      apiKey: _a,
+      hmacSecret: _h,
+      oauthClientId: _oi,
+      oauthClientSecret: _os,
+      userApiToken: _u,
+      authType: _at,
+      ...publicSafeCfg
+    } = cfg;
+    void _a;
+    void _h;
+    void _oi;
+    void _os;
+    void _u;
+    void _at;
+
+    const verifiedUids = Object.values((record.vips || {}) as Record<string, any>)
+      .filter((v: any) => Boolean(v?.isVip && v?.uid))
+      .map((v: any) => String(v.uid));
+
+    await setDoc(
+      doc(db, 'systemSettings', 'general'),
+      stripUndefined({
+        sepayConfig: {
+          ...publicSafeCfg,
+          verifiedUids,
+          updatedAt: nowIso,
+        },
+        updatedAt: nowIso,
+      }),
+      { merge: true }
+    );
+
+    if (Array.isArray(record.orders)) {
+      await Promise.all(
+        record.orders.map((ord: any) =>
+          ord?.orderCode
+            ? setDoc(doc(db, 'paymentOrders', ord.orderCode), stripUndefined(ord), {
+                merge: true,
+              }).catch(() => {})
+            : Promise.resolve()
+        )
+      );
+    }
+    if (Array.isArray(record.webhooks)) {
+      await Promise.all(
+        record.webhooks.map((wh: any) =>
+          wh?.id
+            ? setDoc(doc(db, 'sepayWebhooks', wh.id), stripUndefined(wh), { merge: true }).catch(
+                () => {}
+              )
+            : Promise.resolve()
+        )
+      );
+    }
+    return true;
+  } catch {
+    return serverOk;
+  }
 }
 
 export async function saveAdminSepayConfig(payload: {
@@ -400,6 +764,7 @@ export async function saveAdminSepayConfig(payload: {
   clearOauthClientSecret?: boolean;
   clearUserApiToken?: boolean;
   packages: VipPackageConfig[];
+  vouchers?: SepayVoucherConfig[];
 }): Promise<SepayAdminConfig> {
   const headers = await getAuthHeaders();
   const resp = await fetch('/api/sepay/admin-config', {
@@ -408,6 +773,7 @@ export async function saveAdminSepayConfig(payload: {
     body: JSON.stringify(payload),
   });
   const data = await parseJsonResponse<{ ok: true; config: SepayAdminConfig }>(resp);
+  await syncSepayConfigToFirebase();
   return data.config;
 }
 
@@ -455,6 +821,54 @@ export async function createAdminCustomPaymentOrder(payload: {
   return data.order;
 }
 
+export async function createAdminBatchCustomPaymentOrders(payload: {
+  targets: Array<{ uid: string; userName: string; userEmail?: string }>;
+  packageId?: string;
+  packageName: string;
+  orderType: 'vip_package' | 'custom_order';
+  amountVnd: number;
+  durationDays?: number;
+  description?: string;
+  adminNote?: string;
+  orderCode?: string;
+}): Promise<{ orders: PaymentOrder[]; count: number }> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/sepay/admin-orders', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonResponse<{
+    ok: true;
+    order: PaymentOrder;
+    orders?: PaymentOrder[];
+    count?: number;
+  }>(resp);
+  const created = Array.isArray(data?.orders) && data.orders.length > 0
+    ? data.orders
+    : data?.order
+    ? [data.order]
+    : [];
+  if (created.length > 0) {
+    await Promise.all(
+      created.map(ord =>
+        setDoc(
+          doc(db, 'paymentOrders', ord.orderCode),
+          {
+            ...ord,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ).catch(() => {})
+      )
+    );
+  }
+  return {
+    orders: created,
+    count: data?.count ?? created.length,
+  };
+}
+
 export async function checkAdminPaymentOrder(orderCode: string): Promise<{
   ok: true;
   order: PaymentOrder;
@@ -483,6 +897,9 @@ export async function checkAdminPaymentOrder(orderCode: string): Promise<{
         ...data.order,
         updatedAt: new Date().toISOString(),
       }, { merge: true });
+      if (data.paid || data.order.status === 'paid') {
+        void syncSepayConfigToFirebase();
+      }
     } catch {}
   }
   return data;
@@ -504,6 +921,7 @@ export async function updateAdminUserVipStatus(payload: {
     body: JSON.stringify(payload),
   });
   await parseJsonResponse(resp);
+  void syncSepayConfigToFirebase();
 }
 
 export interface SepayWebhookTestResult {
@@ -613,6 +1031,7 @@ export async function deleteAdminPaymentOrder(orderCode: string): Promise<{
   const data = await parseJsonResponse<{ ok: true; deletedOrderCode: string }>(resp);
   try {
     await deleteDoc(doc(db, 'paymentOrders', orderCode));
+    void syncSepayConfigToFirebase();
   } catch {}
   return data;
 }
@@ -652,6 +1071,14 @@ export async function adminMarkOrderPaid(orderCode: string, adminNote?: string):
     body: JSON.stringify({ orderCode, adminNote }),
   });
   const data = await parseJsonResponse<{ ok: true; order: PaymentOrder }>(resp);
+  if (data?.order) {
+    try {
+      await setDoc(doc(db, 'paymentOrders', data.order.orderCode), stripUndefined(data.order), {
+        merge: true,
+      });
+      void syncSepayConfigToFirebase();
+    } catch {}
+  }
   return data.order;
 }
 
@@ -667,5 +1094,19 @@ export async function runAdminSepaySandboxSuccess(orderCode: string): Promise<{
     headers,
     body: JSON.stringify({ orderCode }),
   });
-  return parseJsonResponse(resp);
+  const data = await parseJsonResponse<{
+    ok: true;
+    sandbox: true;
+    order: PaymentOrder;
+    vipStatus: VipStatusInfo;
+  }>(resp);
+  if (data?.order) {
+    try {
+      await setDoc(doc(db, 'paymentOrders', data.order.orderCode), stripUndefined(data.order), {
+        merge: true,
+      });
+      void syncSepayConfigToFirebase();
+    } catch {}
+  }
+  return data;
 }
