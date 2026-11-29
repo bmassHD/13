@@ -8,9 +8,13 @@ import {
   CreditCard,
   DollarSign,
   ExternalLink,
+  Eye,
+  EyeOff,
   FlaskConical,
   KeyRound,
   Landmark,
+  Link2,
+  PlugZap,
   Plus,
   QrCode,
   RefreshCw,
@@ -46,8 +50,10 @@ import {
   runAdminSepaySandboxSuccess,
   runAdminSepayWebhookTest,
   saveAdminSepayConfig,
+  testAdminSepayApiToken,
   type SepayWebhookTestResult,
 } from '../../services/sepayService';
+import type { SepayApiTokenTestResult } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
 
 interface SepayPaymentManagerProps {
@@ -92,6 +98,13 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
   const [newHmacSecret, setNewHmacSecret] = useState('');
   const [oauthClientId, setOauthClientId] = useState('');
   const [newOauthClientSecret, setNewOauthClientSecret] = useState('');
+  const [newUserApiToken, setNewUserApiToken] = useState('');
+  const [showUserApiToken, setShowUserApiToken] = useState(false);
+  const [savingUserApiToken, setSavingUserApiToken] = useState(false);
+  const [clearingUserApiToken, setClearingUserApiToken] = useState(false);
+  const [testingApiToken, setTestingApiToken] = useState(false);
+  const [apiTokenTestResult, setApiTokenTestResult] = useState<SepayApiTokenTestResult | null>(null);
+  const [apiTokenTestError, setApiTokenTestError] = useState<string | null>(null);
   const [packages, setPackages] = useState<VipPackageConfig[]>([]);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
@@ -332,6 +345,7 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
         ...(newHmacSecret.trim() ? { hmacSecret: newHmacSecret.trim() } : {}),
         ...(oauthClientId.trim() ? { oauthClientId: oauthClientId.trim() } : {}),
         ...(newOauthClientSecret.trim() ? { oauthClientSecret: newOauthClientSecret.trim() } : {}),
+        ...(newUserApiToken.trim() ? { userApiToken: newUserApiToken.trim() } : {}),
         packages,
       });
       setConfig(updated);
@@ -343,6 +357,7 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
       setNewApiKey('');
       setNewHmacSecret('');
       setNewOauthClientSecret('');
+      setNewUserApiToken('');
       await loadState(true);
       showToast('success', 'Đã lưu cấu hình SePay & Giá Verify Tài Khoản');
     } catch (err: any) {
@@ -350,6 +365,118 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
     } finally {
       setSavingConfig(false);
     }
+  };
+
+  const handleSaveUserApiTokenOnly = async () => {
+    const token = newUserApiToken.trim();
+    if (!token) {
+      showToast('warning', 'Chưa nhập Token', 'Vui lòng dán API Key từ my.sepay.vn/companyapi trước khi lưu.');
+      return;
+    }
+    setSavingUserApiToken(true);
+    setApiTokenTestError(null);
+    try {
+      const updated = await saveAdminSepayConfig({
+        enabled,
+        bankCode,
+        bankName,
+        accountNumber,
+        accountHolder,
+        subAccount,
+        orderPrefix: orderPrefix.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'TYT',
+        orderSuffixMinLength,
+        orderSuffixMaxLength,
+        orderSuffixType: 'integer',
+        webhookUrl,
+        qrTemplate,
+        authType,
+        ...(oauthClientId.trim() ? { oauthClientId: oauthClientId.trim() } : {}),
+        userApiToken: token,
+        packages,
+      });
+      setConfig(updated);
+      setNewUserApiToken('');
+      setShowUserApiToken(false);
+      await loadState(true);
+      showToast('success', 'Đã lưu API Access Token SePay trên máy chủ');
+    } catch (err: any) {
+      showToast('error', 'Lưu API Access Token thất bại', err?.message);
+    } finally {
+      setSavingUserApiToken(false);
+    }
+  };
+
+  const handleClearUserApiToken = async () => {
+    setClearingUserApiToken(true);
+    setApiTokenTestError(null);
+    try {
+      const updated = await saveAdminSepayConfig({
+        enabled,
+        bankCode,
+        bankName,
+        accountNumber,
+        accountHolder,
+        subAccount,
+        orderPrefix: orderPrefix.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'TYT',
+        orderSuffixMinLength,
+        orderSuffixMaxLength,
+        orderSuffixType: 'integer',
+        webhookUrl,
+        qrTemplate,
+        authType,
+        ...(oauthClientId.trim() ? { oauthClientId: oauthClientId.trim() } : {}),
+        clearUserApiToken: true,
+        packages,
+      });
+      setConfig(updated);
+      setApiTokenTestResult(null);
+      await loadState(true);
+      showToast('info', 'Đã xóa API Access Token đã lưu trên máy chủ');
+    } catch (err: any) {
+      showToast('error', 'Xóa Token thất bại', err?.message);
+    } finally {
+      setClearingUserApiToken(false);
+    }
+  };
+
+  const handleTestApiToken = async () => {
+    setTestingApiToken(true);
+    setApiTokenTestError(null);
+    try {
+      const res = await testAdminSepayApiToken(newUserApiToken.trim() || undefined);
+      setApiTokenTestResult(res);
+      showToast('success', 'Kết nối SePay API Access thành công', res.message);
+    } catch (err: any) {
+      const msg = err?.message || 'Không thể kiểm tra kết nối SePay API Access.';
+      setApiTokenTestResult(null);
+      setApiTokenTestError(msg);
+      showToast('error', 'Kiểm tra kết nối SePay thất bại', msg);
+    } finally {
+      setTestingApiToken(false);
+    }
+  };
+
+  const handleApplyBankAccountFromSepay = (acc: SepayApiTokenTestResult['bankAccounts'][number]) => {
+    const rawBank = `${acc.bankCode} ${acc.bankName}`.toLowerCase();
+    const matched = SEPAY_BANKS.find(
+      b =>
+        rawBank.includes(b.code.toLowerCase()) ||
+        b.name.toLowerCase().includes((acc.bankCode || '').toLowerCase())
+    );
+    if (matched) {
+      setBankCode(matched.code);
+      setBankName(matched.name);
+    } else if (acc.bankCode) {
+      setBankCode(acc.bankCode);
+      setBankName(acc.bankName || acc.bankCode);
+    }
+    if (acc.accountNumber) setAccountNumber(acc.accountNumber);
+    if (acc.accountHolder) setAccountHolder(acc.accountHolder.toUpperCase());
+    showToast(
+      'success',
+      'Đã điền thông tin tài khoản ngân hàng',
+      `${acc.bankCode || matched?.code || ''} · ${acc.accountNumber}. Nhớ bấm "Lưu toàn bộ cấu hình SePay" để lưu lại.`
+    );
   };
 
   const handlePackageFieldChange = (
@@ -1113,6 +1240,206 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
               </div>
             </div>
           </div>
+        </div>
+
+        {/* SePay API Access (my.sepay.vn/companyapi) */}
+        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2">
+              <PlugZap className="w-5 h-5 text-violet-600" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  2B. API Access SePay (<span className="font-mono">my.sepay.vn/companyapi</span>)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Dùng để máy chủ chủ động đối soát giao dịch &amp; đồng bộ tài khoản ngân hàng qua Bearer Token (khác với khóa xác thực Webhook).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              {config?.hasUserApiToken ? (
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    Đã cấu hình ({config.userApiTokenMasked}) ·{' '}
+                    {config.userApiTokenSource === 'env' ? 'Biến môi trường SEPAY_USER_API_TOKEN' : 'Đã lưu trên máy chủ'}
+                  </span>
+                </span>
+              ) : (
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 font-bold inline-flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Chưa cấu hình API Access Token</span>
+                </span>
+              )}
+
+              <a
+                href="https://my.sepay.vn/companyapi"
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1"
+              >
+                <Link2 className="w-3 h-3" />
+                <span>Mở my.sepay.vn/companyapi</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end text-xs">
+            <div className="lg:col-span-7">
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                API Access Token (tạo tại mục API Access trên my.sepay.vn/companyapi)
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type={showUserApiToken ? 'text' : 'password'}
+                  value={newUserApiToken}
+                  onChange={e => setNewUserApiToken(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
+                    config?.hasUserApiToken
+                      ? `Đã có token (${config.userApiTokenMasked}) — dán token mới để thay thế hoặc bấm Kiểm tra kết nối`
+                      : 'Dán API Access Token từ my.sepay.vn/companyapi vào đây...'
+                  }
+                  className="w-full pl-9 pr-10 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowUserApiToken(v => !v)}
+                  className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                  title={showUserApiToken ? 'Ẩn token' : 'Hiện token'}
+                >
+                  {showUserApiToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+                Token chỉ được lưu và sử dụng phía máy chủ (không trả giá trị gốc về trình duyệt). Có thể lưu trực tiếp tại đây hoặc khai báo biến môi trường{' '}
+                <code className="font-mono font-bold text-slate-700 dark:text-slate-200">SEPAY_USER_API_TOKEN</code> trong AI Studio Secrets / <code className="font-mono">.env</code>.
+              </p>
+            </div>
+
+            <div className="lg:col-span-5 flex flex-wrap items-center gap-2 lg:pb-6">
+              <button
+                type="button"
+                onClick={handleTestApiToken}
+                disabled={testingApiToken || (!newUserApiToken.trim() && !config?.hasUserApiToken)}
+                className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${testingApiToken ? 'animate-spin' : ''}`} />
+                <span>{testingApiToken ? 'Đang kiểm tra...' : 'Kiểm tra kết nối API'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveUserApiTokenOnly}
+                disabled={savingUserApiToken || !newUserApiToken.trim()}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingUserApiToken ? 'Đang lưu...' : 'Lưu Token'}</span>
+              </button>
+
+              {config?.userApiTokenSource === 'config' && (
+                <button
+                  type="button"
+                  onClick={handleClearUserApiToken}
+                  disabled={clearingUserApiToken}
+                  className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  title="Xóa token đã lưu trong cấu hình máy chủ"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{clearingUserApiToken ? 'Đang xóa...' : 'Xóa token'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {apiTokenTestError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{apiTokenTestError}</span>
+            </div>
+          )}
+
+          {apiTokenTestResult && (
+            <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/70 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{apiTokenTestResult.message}</span>
+                </div>
+                <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[10px] font-mono text-emerald-700 dark:text-emerald-300">
+                  Nguồn:{' '}
+                  {apiTokenTestResult.tokenSource === 'input'
+                    ? 'Token vừa nhập'
+                    : apiTokenTestResult.tokenSource === 'env'
+                    ? 'SEPAY_USER_API_TOKEN'
+                    : 'Cấu hình máy chủ'}
+                </span>
+              </div>
+
+              {apiTokenTestResult.bankAccounts.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    Tài khoản ngân hàng liên kết trên SePay:
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {apiTokenTestResult.bankAccounts.map(acc => (
+                      <div
+                        key={String(acc.id)}
+                        className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white truncate">
+                            {acc.bankCode || acc.bankName} · <span className="font-mono">{acc.accountNumber}</span>
+                          </div>
+                          {acc.accountHolder && (
+                            <div className="text-[11px] text-slate-500 truncate uppercase">{acc.accountHolder}</div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleApplyBankAccountFromSepay(acc)}
+                          className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-300 font-bold text-[11px] shrink-0 cursor-pointer"
+                        >
+                          Áp dụng TK này
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {apiTokenTestResult.sampleTransactions.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    Giao dịch gần nhất lấy từ SePay API:
+                  </div>
+                  <div className="space-y-1">
+                    {apiTokenTestResult.sampleTransactions.map((tx, idx) => (
+                      <div
+                        key={`${tx.id}_${idx}`}
+                        className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="font-mono text-slate-700 dark:text-slate-200 truncate max-w-xl">
+                          #{tx.id} · {tx.bank} · {tx.content || 'Không có nội dung'}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                            {formatVnd(tx.amount)}
+                          </span>
+                          <span className="text-slate-400">{tx.date}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Account Verification Price Configuration */}

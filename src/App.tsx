@@ -1134,6 +1134,7 @@ function MainApp() {
         <>
           {globalModalsAndOverlays}
           <VerifiedMemberPortal
+            key={currentUser?.uid || 'guest'}
             settings={settings}
             onExitToPortal={() => setCurrentView('portal')}
             onNavigate={setCurrentView}
@@ -1973,6 +1974,7 @@ function MainApp() {
 
           {(currentView === 'vip_premium' || currentView === 'verified_portal') && (
             <VipPremiumView
+              key={currentUser?.uid || 'guest'}
               settings={settings}
               onOpenAuthModal={() => setIsAuthModalOpen(true)}
               onNavigate={setCurrentView}

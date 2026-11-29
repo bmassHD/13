@@ -1453,6 +1453,30 @@ export interface SepayAdminConfig extends SepayPublicConfig {
   oauthClientId?: string;
   hasOauthClientSecret?: boolean;
   oauthClientSecretMasked?: string;
+  hasUserApiToken?: boolean;
+  userApiTokenMasked?: string;
+  userApiTokenSource?: 'env' | 'config' | 'none';
+}
+
+export interface SepayApiTokenTestResult {
+  ok: true;
+  message: string;
+  tokenSource: 'input' | 'config' | 'env';
+  transactionCount: number;
+  sampleTransactions: Array<{
+    id: string | number;
+    bank: string;
+    amount: number;
+    date: string;
+    content: string;
+  }>;
+  bankAccounts: Array<{
+    id: string | number;
+    bankCode: string;
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+  }>;
 }
 
 export type SepayOrderStatus = 'pending' | 'paid' | 'underpaid' | 'cancelled';

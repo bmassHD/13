@@ -1512,5 +1512,13 @@ service cloud.firestore {
       allow update: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
       allow delete: if isValidId(orderCode) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
     }
+
+    // SePay Webhook Logs (Admins full access; webhook listener create)
+    match /sepayWebhooks/{webhookId} {
+      allow get: if isValidId(webhookId) && (isAdmin() || isSignedIn());
+      allow list: if isAdmin();
+      allow create: if isValidId(webhookId);
+      allow update, delete: if isValidId(webhookId) && isAdmin();
+    }
   }
 }

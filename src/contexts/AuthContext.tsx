@@ -85,7 +85,7 @@ import {
   markFirestoreWriteQuotaExceededIfMatch,
 } from '../utils/firestoreQuotaGuard';
 import { getBannedUntilMs, isUserActivelyBanned } from '../utils/userBan';
-import { fetchMyVipStatus } from '../services/sepayService';
+import { clearSepayOrdersCache, fetchMyVipStatus } from '../services/sepayService';
 
 export const PRIMARY_ADMIN_EMAIL = 'sonlyhongduc@gmail.com';
 export const BOOTSTRAP_ADMIN_EMAILS = [
@@ -2666,6 +2666,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     clearAllTwoFactorSessionMarkers();
     clearPendingSmsMfaResolver();
+    clearSepayOrdersCache();
+    setSepayVerifiedInfo(null);
     setTwoFactorVerifiedThisSession(false);
     setTotpConfig(null);
     setVerifiedDevices([]);
@@ -4091,8 +4093,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let active = true;
-    if (!currentUser?.uid) {
-      setSepayVerifiedInfo(null);
+    const activeUid = currentUser?.uid || '';
+    setSepayVerifiedInfo(null);
+    if (!activeUid) {
       return;
     }
     fetchMyVipStatus()
@@ -4104,7 +4107,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
     const handleVerifiedUpdate = (ev: Event) => {
-      const detail = (ev as CustomEvent<VipStatusInfo>)?.detail;
+      const detail = (ev as CustomEvent<VipStatusInfo & { uid?: string }>)?.detail;
+      if (detail?.uid && detail.uid !== activeUid) {
+        return;
+      }
       if (detail) {
         setSepayVerifiedInfo(detail);
       } else {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -69,7 +69,9 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
   const [config, setConfig] = useState<SepayPublicConfig | null>(
     initialConfig || settings.sepayConfig || null
   );
-  const [orders, setOrders] = useState<PaymentOrder[]>(initialOrders || []);
+  const [orders, setOrders] = useState<PaymentOrder[]>(() =>
+    currentUser?.uid && initialOrders ? initialOrders.filter(o => o.uid === currentUser.uid) : []
+  );
   const [vipStatus, setVipStatus] = useState<VipStatusInfo>(() => ({
     isVip: Boolean(initialVipStatus?.isVip ?? userProfile?.isVip),
     vipTier: initialVipStatus?.vipTier || userProfile?.vipTier,
@@ -83,30 +85,47 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
   const [copiedCredential, setCopiedCredential] = useState(false);
   const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<PaymentOrder | null>(null);
   const [deletingOrderCode, setDeletingOrderCode] = useState<string | null>(null);
+  const activeUidRef = useRef<string>(currentUser?.uid || '');
+  activeUidRef.current = currentUser?.uid || '';
 
   const loadVerifiedData = async () => {
+    const requestUid = currentUser?.uid || '';
     setLoading(true);
     try {
       const pubCfg = await fetchPublicSepayConfig();
+      if (activeUidRef.current !== requestUid) return;
       setConfig(pubCfg);
-      if (currentUser) {
-        const res = await fetchMyPaymentOrders();
-        setOrders(res.orders || []);
+      if (requestUid) {
+        const res = await fetchMyPaymentOrders(requestUid);
+        if (activeUidRef.current !== requestUid) return;
+        setOrders((res.orders || []).filter(o => o.uid === requestUid));
         if (res.vipStatus) {
           setVipStatus(res.vipStatus);
           window.dispatchEvent(
-            new CustomEvent('tyt-sepay-verified-updated', { detail: res.vipStatus })
+            new CustomEvent('tyt-sepay-verified-updated', {
+              detail: { ...res.vipStatus, uid: requestUid },
+            })
           );
         }
+      } else {
+        setOrders([]);
       }
     } catch (err: any) {
-      showToast('error', 'Không thể đồng bộ dữ liệu Verified', err?.message);
+      if (activeUidRef.current === requestUid) {
+        showToast('error', 'Không thể đồng bộ dữ liệu Verified', err?.message);
+      }
     } finally {
-      setLoading(false);
+      if (activeUidRef.current === requestUid) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    setOrders(
+      currentUser?.uid && initialOrders ? initialOrders.filter(o => o.uid === currentUser.uid) : []
+    );
+    setConfirmDeleteOrder(null);
     void loadVerifiedData();
   }, [currentUser?.uid]);
 

@@ -48,6 +48,30 @@ export interface SepayAdminConfig extends SepayPublicConfig {
   oauthClientId?: string;
   hasOauthClientSecret?: boolean;
   oauthClientSecretMasked?: string;
+  hasUserApiToken?: boolean;
+  userApiTokenMasked?: string;
+  userApiTokenSource?: 'env' | 'config' | 'none';
+}
+
+export interface SepayApiTokenTestResult {
+  ok: true;
+  message: string;
+  tokenSource: 'input' | 'config' | 'env';
+  transactionCount: number;
+  sampleTransactions: Array<{
+    id: string | number;
+    bank: string;
+    amount: number;
+    date: string;
+    content: string;
+  }>;
+  bankAccounts: Array<{
+    id: string | number;
+    bankCode: string;
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+  }>;
 }
 
 export interface PaymentOrder {
@@ -261,6 +285,7 @@ interface StoredSepayConfig extends SepayPublicConfig {
   hmacSecret?: string;
   oauthClientId?: string;
   oauthClientSecret?: string;
+  userApiToken?: string;
 }
 
 interface StoredVipRecord {
@@ -368,6 +393,7 @@ function buildDefaultConfig(): StoredSepayConfig {
     hmacSecret: envHmacSecret || '',
     oauthClientId: envOauthClientId || '',
     oauthClientSecret: envOauthClientSecret || '',
+    userApiToken: '',
     updatedAt: new Date().toISOString(),
   };
 }
@@ -413,6 +439,7 @@ function getStore(): SepayStore {
     hmacSecret: String(storedCfg?.hmacSecret || process.env.SEPAY_HMAC_SECRET || '').trim(),
     oauthClientId: String(storedCfg?.oauthClientId || process.env.SEPAY_OAUTH_CLIENT_ID || '').trim(),
     oauthClientSecret: String(storedCfg?.oauthClientSecret || process.env.SEPAY_OAUTH_CLIENT_SECRET || '').trim(),
+    userApiToken: String(storedCfg?.userApiToken || '').trim(),
   };
 
   const storedOrders = readJsonFile<PaymentOrder[]>(ORDERS_FILE);
@@ -446,6 +473,32 @@ function persistWebhooks(webhooks: SepayWebhookLog[]): void {
   const store = getStore();
   store.webhooks = webhooks.slice(0, 200);
   writeJsonFile(WEBHOOKS_FILE, store.webhooks);
+
+  try {
+    const fbCfg = readFirebaseServerConfig();
+    const latest = webhooks[0];
+    if (latest && fbCfg.projectId) {
+      setFirestoreDocFields(fbCfg, 'sepayWebhooks', latest.id, {
+        id: latest.id,
+        sepayTransactionId: latest.sepayTransactionId || 0,
+        gateway: latest.gateway || '',
+        transactionDate: latest.transactionDate || '',
+        accountNumber: latest.accountNumber || '',
+        subAccount: latest.subAccount || '',
+        code: latest.code || '',
+        content: latest.content || '',
+        transferType: latest.transferType || 'in',
+        transferAmount: latest.transferAmount || 0,
+        accumulated: latest.accumulated || 0,
+        referenceCode: latest.referenceCode || '',
+        description: latest.description || '',
+        matchedOrderCode: latest.matchedOrderCode || '',
+        matchStatus: latest.matchStatus || 'unmatched',
+        authMethod: latest.authMethod || '',
+        receivedAt: latest.receivedAt || new Date().toISOString(),
+      }).catch(() => {});
+    }
+  } catch {}
 }
 
 function persistVips(vips: Record<string, StoredVipRecord>): void {
@@ -534,6 +587,17 @@ function getPublicSepayConfig(): SepayPublicConfig {
   };
 }
 
+function getEffectiveUserApiToken(cfg: StoredSepayConfig): {
+  token: string;
+  source: 'config' | 'env' | 'none';
+} {
+  const fromCfg = String(cfg.userApiToken || '').trim();
+  if (fromCfg) return { token: fromCfg, source: 'config' };
+  const fromEnv = String(process.env.SEPAY_USER_API_TOKEN || '').trim();
+  if (fromEnv) return { token: fromEnv, source: 'env' };
+  return { token: '', source: 'none' };
+}
+
 function getAdminSepayConfig(): SepayAdminConfig {
   const cfg = getStore().config;
   const effectiveApiKey = cfg.apiKey || String(process.env.SEPAY_WEBHOOK_API_KEY || '').trim();
@@ -541,6 +605,7 @@ function getAdminSepayConfig(): SepayAdminConfig {
   const effectiveOauthClientId = cfg.oauthClientId || String(process.env.SEPAY_OAUTH_CLIENT_ID || '').trim();
   const effectiveOauthClientSecret =
     cfg.oauthClientSecret || String(process.env.SEPAY_OAUTH_CLIENT_SECRET || '').trim();
+  const { token: effectiveUserApiToken, source: userApiTokenSource } = getEffectiveUserApiToken(cfg);
   return {
     ...getPublicSepayConfig(),
     authType: cfg.authType,
@@ -551,6 +616,9 @@ function getAdminSepayConfig(): SepayAdminConfig {
     oauthClientId: effectiveOauthClientId,
     hasOauthClientSecret: Boolean(effectiveOauthClientSecret),
     oauthClientSecretMasked: maskSecret(effectiveOauthClientSecret),
+    hasUserApiToken: Boolean(effectiveUserApiToken),
+    userApiTokenMasked: maskSecret(effectiveUserApiToken),
+    userApiTokenSource,
   };
 }
 
@@ -910,11 +978,75 @@ async function listUserOrders(req: any): Promise<{ ok: true; orders: PaymentOrde
   return { ok: true, orders, vipStatus };
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasOrderCodeMatch(rawText: string, orderCode: string): boolean {
+  const cleanCode = String(orderCode || '').trim().toUpperCase();
+  const upperText = String(rawText || '').toUpperCase();
+  if (!cleanCode || !upperText) return false;
+  const regex = new RegExp(`(?:^|[^A-Z0-9])${escapeRegExp(cleanCode)}(?:$|[^A-Z0-9])`, 'i');
+  return regex.test(upperText);
+}
+
+function parseSepayTimestampMs(raw?: string | null): number | null {
+  const val = String(raw || '').trim();
+  if (!val) return null;
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(val)) {
+    const ms = Date.parse(`${val.replace(' ', 'T')}+07:00`);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  const ms = Date.parse(val);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+const TX_CREATED_SKEW_BUFFER_MS = 5 * 60 * 1000;
+
+function isTxCreatedForOrder(txDateRaw?: string | null, orderCreatedAtRaw?: string | null): boolean {
+  const orderMs = parseSepayTimestampMs(orderCreatedAtRaw);
+  const txMs = parseSepayTimestampMs(txDateRaw);
+  if (orderMs === null || txMs === null) return true;
+  return txMs >= orderMs - TX_CREATED_SKEW_BUFFER_MS;
+}
+
+function isSepayTxConsumedByOtherOrder(
+  store: SepayStore,
+  txId: number,
+  currentOrderCode: string
+): boolean {
+  if (!txId || txId <= 0) return false;
+  if (
+    store.orders.some(
+      o => o.orderCode !== currentOrderCode && Number(o.sepayTransactionId || 0) === txId
+    )
+  ) {
+    return true;
+  }
+  if (
+    store.webhooks.some(
+      w =>
+        Number(w.sepayTransactionId || 0) === txId &&
+        Boolean(w.matchedOrderCode) &&
+        w.matchedOrderCode !== currentOrderCode &&
+        w.matchStatus !== 'unmatched' &&
+        w.matchStatus !== 'duplicate_ignored'
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
   ok: true;
   order: PaymentOrder;
   vipStatus: VipStatusInfo;
 }> {
+  const caller = await verifyAuthenticatedUser(req);
+  const callerUid = caller.uid;
+  const callerToken = caller.idToken;
+
   const store = getStore();
   const code = String(orderCodeParam || parseBody(req).orderCode || req?.query?.orderCode || '')
     .trim()
@@ -925,7 +1057,7 @@ async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
   // If order is not in local memory (e.g. serverless cold start / fresh container), recover from Firestore
   if (!order && code) {
     const fbCfg = readFirebaseServerConfig();
-    const docFields = await getFirestoreDocFields(fbCfg, 'paymentOrders', code);
+    const docFields = await getFirestoreDocFields(fbCfg, 'paymentOrders', code, callerToken);
     if (docFields && docFields.orderCode) {
       order = {
         id: String(docFields.id || docFields.orderCode),
@@ -943,6 +1075,9 @@ async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
         durationDays: Number(docFields.durationDays) || 365,
         paidAmountVnd: docFields.paidAmountVnd ? Number(docFields.paidAmountVnd) : undefined,
         paidAt: docFields.paidAt ? String(docFields.paidAt) : undefined,
+        sepayTransactionId: docFields.sepayTransactionId ? Number(docFields.sepayTransactionId) : undefined,
+        sepayReferenceCode: docFields.sepayReferenceCode ? String(docFields.sepayReferenceCode) : undefined,
+        sepayGateway: docFields.sepayGateway ? String(docFields.sepayGateway) : undefined,
         createdAt: String(docFields.createdAt || new Date().toISOString()),
         updatedAt: String(docFields.updatedAt || new Date().toISOString()),
       };
@@ -954,44 +1089,59 @@ async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
     throw new Error('Không tìm thấy mã đơn hàng.');
   }
 
-  let callerUid = '';
-  let callerToken = '';
-  try {
-    const caller = await verifyAuthenticatedUser(req);
-    callerUid = caller.uid;
-    callerToken = caller.idToken;
-  } catch {
-    // Allow public status lookup by orderCode for payment polling/tracking pages
-  }
-
-  if (callerUid && order.uid !== callerUid) {
+  if (order.uid !== callerUid) {
     await verifyAdminCaller(req).catch(() => {
       throw new Error('Bạn không có quyền xem đơn hàng này.');
     });
   }
 
   // Active check if order is still pending/underpaid:
-  if (order.status !== 'paid') {
+  if (order.status !== 'paid' && order.status !== 'cancelled') {
     const now = new Date().toISOString();
+    const latestStore = getStore();
+    const orderIdx = latestStore.orders.findIndex(o => o.orderCode === order!.orderCode);
 
-    // 1. Check if any webhook log matched this order
-    const matchingLog = store.webhooks.find(w => {
+    // 1. Check if any real incoming webhook log matched this order
+    const matchingLog = latestStore.webhooks.find(w => {
       if (w.transferType !== 'in') return false;
-      if (w.matchStatus === 'duplicate_ignored') return false;
-      const text = `${w.matchedOrderCode || ''} ${w.code || ''} ${w.content || ''} ${w.description || ''}`.toUpperCase();
-      return text.includes(order!.orderCode.toUpperCase());
+      if (w.matchStatus === 'duplicate_ignored' || w.matchStatus === 'ignored_out') return false;
+      if (w.authMethod === 'demo_simulate' || w.authMethod === 'admin_manual_test') return false;
+      if (w.matchedOrderCode && w.matchedOrderCode !== order!.orderCode) return false;
+      if (isSepayTxConsumedByOtherOrder(latestStore, Number(w.sepayTransactionId || 0), order!.orderCode)) {
+        return false;
+      }
+      if (!isTxCreatedForOrder(w.transactionDate || w.receivedAt, order!.createdAt)) {
+        return false;
+      }
+      const matchedExplicit = String(w.matchedOrderCode || '').trim().toUpperCase() === order!.orderCode;
+      const matchedText = hasOrderCodeMatch(
+        `${w.code || ''} ${w.content || ''} ${w.description || ''}`,
+        order!.orderCode
+      );
+      return matchedExplicit || matchedText;
     });
 
     if (matchingLog) {
       const isPaid = matchingLog.transferAmount >= order.amountVnd;
-      order.status = isPaid ? 'paid' : 'underpaid';
-      order.paidAmountVnd = matchingLog.transferAmount;
-      order.paidAt = now;
-      order.sepayTransactionId = matchingLog.sepayTransactionId;
-      order.updatedAt = now;
-      persistOrders([...store.orders]);
+      order = {
+        ...order,
+        status: isPaid ? 'paid' : 'underpaid',
+        paidAmountVnd: matchingLog.transferAmount,
+        ...(isPaid ? { paidAt: now } : {}),
+        sepayTransactionId: matchingLog.sepayTransactionId || order.sepayTransactionId,
+        sepayReferenceCode: matchingLog.referenceCode || order.sepayReferenceCode,
+        sepayGateway: matchingLog.gateway || order.sepayGateway,
+        updatedAt: now,
+      };
+      if (orderIdx >= 0) {
+        const nextOrders = [...latestStore.orders];
+        nextOrders[orderIdx] = order;
+        persistOrders(nextOrders);
+      } else {
+        persistOrders([order, ...latestStore.orders.filter(o => o.orderCode !== order!.orderCode)]);
+      }
 
-      if (isPaid && order.uid) {
+      if (isPaid && order.uid && (order.orderType === 'vip_package' || (order.durationDays || 0) > 0)) {
         activateVipForUser({
           uid: order.uid,
           userEmail: order.userEmail,
@@ -1004,18 +1154,20 @@ async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
         });
       }
     } else {
-      // 2. Query SePay User API for recent bank transactions
-      const sepayToken = String(process.env.SEPAY_USER_API_TOKEN || store.config.apiKey || '').trim();
+      // 2. Query SePay User API for recent bank transactions (strict orderCode + timestamp + non-reused txId)
+      const { token: userApiToken } = getEffectiveUserApiToken(latestStore.config);
+      const sepayToken = userApiToken || String(latestStore.config.apiKey || process.env.SEPAY_WEBHOOK_API_KEY || '').trim();
       if (sepayToken) {
         try {
           const qs = new URLSearchParams({ limit: '25' });
-          if (store.config.accountNumber) qs.set('account_number', store.config.accountNumber);
+          if (latestStore.config.accountNumber) qs.set('account_number', latestStore.config.accountNumber);
           const sepayResp = await fetch(`https://my.sepay.vn/userapi/transactions/list?${qs.toString()}`, {
             method: 'GET',
             headers: {
               Authorization: `Bearer ${sepayToken}`,
               'Content-Type': 'application/json',
             },
+            signal: AbortSignal.timeout(10000),
           });
           if (sepayResp.ok) {
             const sepayJson = (await sepayResp.json().catch(() => null)) as { transactions?: Array<Record<string, any>> } | null;
@@ -1023,22 +1175,67 @@ async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
             const matchedTx = txList.find(tx => {
               const amountIn = Number(tx.amount_in || 0);
               if (amountIn <= 0) return false;
-              const text = `${tx.transaction_content || ''} ${tx.reference_number || ''} ${tx.code || ''}`.toUpperCase();
-              return text.includes(order!.orderCode.toUpperCase()) || (Math.abs(amountIn - order!.amountVnd) < 100);
+              const txId = Number(tx.id || 0);
+              if (isSepayTxConsumedByOtherOrder(latestStore, txId, order!.orderCode)) return false;
+              if (!isTxCreatedForOrder(tx.transaction_date ? String(tx.transaction_date) : null, order!.createdAt)) {
+                return false;
+              }
+              const txCodeDirect = String(tx.code || '').trim().toUpperCase();
+              if (txCodeDirect === order!.orderCode) return true;
+              const searchStr = `${tx.transaction_content || ''} ${tx.reference_number || ''} ${tx.code || ''}`;
+              return hasOrderCodeMatch(searchStr, order!.orderCode);
             });
 
             if (matchedTx) {
               const amountIn = Math.max(0, Number(matchedTx.amount_in) || 0);
               const isPaid = amountIn >= order.amountVnd;
-              order.status = isPaid ? 'paid' : 'underpaid';
-              order.paidAmountVnd = amountIn;
-              order.paidAt = String(matchedTx.transaction_date || now);
-              order.sepayTransactionId = Number(matchedTx.id || 0);
-              order.sepayGateway = String(matchedTx.bank_brand_name || store.config.bankCode);
-              order.updatedAt = now;
-              persistOrders([...store.orders]);
+              const sepayTxId = Number(matchedTx.id || 0);
+              const sepayRef = matchedTx.reference_number ? String(matchedTx.reference_number) : order.sepayReferenceCode;
+              const sepayGw = String(matchedTx.bank_brand_name || latestStore.config.bankCode || order.sepayGateway || '');
+              order = {
+                ...order,
+                status: isPaid ? 'paid' : 'underpaid',
+                paidAmountVnd: amountIn,
+                ...(isPaid ? { paidAt: now } : {}),
+                sepayTransactionId: sepayTxId || order.sepayTransactionId,
+                ...(sepayRef ? { sepayReferenceCode: sepayRef } : {}),
+                ...(sepayGw ? { sepayGateway: sepayGw } : {}),
+                updatedAt: now,
+              };
+              if (orderIdx >= 0) {
+                const nextOrders = [...latestStore.orders];
+                nextOrders[orderIdx] = order;
+                persistOrders(nextOrders);
+              } else {
+                persistOrders([order, ...latestStore.orders.filter(o => o.orderCode !== order!.orderCode)]);
+              }
 
-              if (isPaid && order.uid) {
+              const alreadyLogged =
+                sepayTxId > 0 && latestStore.webhooks.some(w => w.sepayTransactionId === sepayTxId);
+              if (!alreadyLogged) {
+                const logEntry: SepayWebhookLog = {
+                  id: `wh_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+                  sepayTransactionId: sepayTxId,
+                  gateway: sepayGw || latestStore.config.bankCode,
+                  transactionDate: String(matchedTx.transaction_date || now),
+                  accountNumber: String(matchedTx.account_number || latestStore.config.accountNumber),
+                  subAccount: matchedTx.sub_account ? String(matchedTx.sub_account) : null,
+                  code: order.orderCode,
+                  content: String(matchedTx.transaction_content || ''),
+                  transferType: 'in',
+                  transferAmount: amountIn,
+                  accumulated: matchedTx.accumulated !== undefined ? Number(matchedTx.accumulated) : undefined,
+                  referenceCode: sepayRef,
+                  description: 'Đối soát tự động qua SePay API',
+                  matchedOrderCode: order.orderCode,
+                  matchStatus: isPaid ? 'matched_paid' : 'underpaid',
+                  authMethod: 'sepay_api_direct',
+                  receivedAt: now,
+                };
+                persistWebhooks([logEntry, ...latestStore.webhooks]);
+              }
+
+              if (isPaid && order.uid && (order.orderType === 'vip_package' || (order.durationDays || 0) > 0)) {
                 activateVipForUser({
                   uid: order.uid,
                   userEmail: order.userEmail,
@@ -1056,12 +1253,15 @@ async function getUserOrderStatus(req: any, orderCodeParam?: string): Promise<{
       }
     }
 
-    if (order.status === 'paid') {
+    if (order.status === 'paid' || order.status === 'underpaid') {
       const fbCfg = readFirebaseServerConfig();
       await setFirestoreDocFields(fbCfg, 'paymentOrders', order.orderCode, {
-        status: 'paid',
-        paidAmountVnd: order.paidAmountVnd || order.amountVnd,
-        paidAt: order.paidAt || now,
+        status: order.status,
+        paidAmountVnd: order.paidAmountVnd || 0,
+        ...(order.paidAt ? { paidAt: order.paidAt } : {}),
+        ...(order.sepayTransactionId ? { sepayTransactionId: order.sepayTransactionId } : {}),
+        ...(order.sepayReferenceCode ? { sepayReferenceCode: order.sepayReferenceCode } : {}),
+        ...(order.sepayGateway ? { sepayGateway: order.sepayGateway } : {}),
         updatedAt: order.updatedAt,
       }, callerToken);
     }
@@ -1173,6 +1373,13 @@ async function saveAdminSepayConfig(req: any): Promise<{ ok: true; config: Sepay
       ? ''
       : prev.oauthClientSecret || '';
 
+  const nextUserApiToken =
+    typeof body.userApiToken === 'string' && body.userApiToken.trim()
+      ? body.userApiToken.trim().slice(0, 512)
+      : body.clearUserApiToken
+      ? ''
+      : prev.userApiToken || '';
+
   const rawPrefixInput =
     typeof body.orderPrefix === 'string' ? body.orderPrefix.trim().toUpperCase() : prev.orderPrefix;
   const lettersOnlyPrefix = rawPrefixInput.replace(/[^A-Z]/g, '').slice(0, 5);
@@ -1208,6 +1415,7 @@ async function saveAdminSepayConfig(req: any): Promise<{ ok: true; config: Sepay
     hmacSecret: nextHmacSecret,
     oauthClientId: nextOauthClientId,
     oauthClientSecret: nextOauthClientSecret,
+    userApiToken: nextUserApiToken,
     updatedAt: new Date().toISOString(),
   };
 
@@ -1431,9 +1639,13 @@ async function checkAdminOrderPayment(req: any): Promise<{
 
   const matchingIncomingLogs = store.webhooks.filter(w => {
     if (w.transferType !== 'in') return false;
+    if (w.matchStatus === 'duplicate_ignored' || w.matchStatus === 'ignored_out') return false;
     if (w.authMethod === 'demo_simulate' || w.authMethod === 'admin_manual_test') return false;
-    const text = `${w.matchedOrderCode || ''} ${w.code || ''} ${w.content || ''} ${w.description || ''}`.toUpperCase();
-    return text.includes(order.orderCode.toUpperCase());
+    if (w.matchedOrderCode && w.matchedOrderCode !== order.orderCode) return false;
+    if (isSepayTxConsumedByOtherOrder(store, Number(w.sepayTransactionId || 0), order.orderCode)) return false;
+    if (!isTxCreatedForOrder(w.transactionDate || w.receivedAt, order.createdAt)) return false;
+    const matchedExplicit = String(w.matchedOrderCode || '').trim().toUpperCase() === order.orderCode;
+    return matchedExplicit || hasOrderCodeMatch(`${w.code || ''} ${w.content || ''} ${w.description || ''}`, order.orderCode);
   });
 
   if (matchingIncomingLogs.length > 0) {
@@ -1494,7 +1706,8 @@ async function checkAdminOrderPayment(req: any): Promise<{
     };
   }
 
-  const sepayUserToken = String(process.env.SEPAY_USER_API_TOKEN || '').trim();
+  const { token: userApiToken } = getEffectiveUserApiToken(store.config);
+  const sepayUserToken = userApiToken || String(store.config.apiKey || process.env.SEPAY_WEBHOOK_API_KEY || '').trim();
   if (sepayUserToken) {
     try {
       const qs = new URLSearchParams({ limit: '25' });
@@ -1507,6 +1720,7 @@ async function checkAdminOrderPayment(req: any): Promise<{
           Authorization: `Bearer ${sepayUserToken}`,
           'Content-Type': 'application/json',
         },
+        signal: AbortSignal.timeout(10000),
       });
       if (resp.ok) {
         const json = (await resp.json().catch(() => null)) as { transactions?: Array<Record<string, any>> } | null;
@@ -1514,8 +1728,15 @@ async function checkAdminOrderPayment(req: any): Promise<{
         const matchedTx = txList.find(tx => {
           const amountIn = Number(tx.amount_in || 0);
           if (amountIn <= 0) return false;
-          const searchStr = `${tx.transaction_content || ''} ${tx.reference_number || ''} ${tx.code || ''}`.toUpperCase();
-          return searchStr.includes(order.orderCode.toUpperCase());
+          const txId = Number(tx.id || 0);
+          if (isSepayTxConsumedByOtherOrder(store, txId, order.orderCode)) return false;
+          if (!isTxCreatedForOrder(tx.transaction_date ? String(tx.transaction_date) : null, order.createdAt)) {
+            return false;
+          }
+          const txCodeDirect = String(tx.code || '').trim().toUpperCase();
+          if (txCodeDirect === order.orderCode) return true;
+          const searchStr = `${tx.transaction_content || ''} ${tx.reference_number || ''} ${tx.code || ''}`;
+          return hasOrderCodeMatch(searchStr, order.orderCode);
         });
         if (matchedTx) {
           const amountIn = Math.max(0, Number(matchedTx.amount_in) || 0);
@@ -2027,8 +2248,12 @@ function extractOrderCodeFromWebhook(payload: Record<string, any>, store: SepayS
     payload.description || ''
   )}`.toUpperCase();
 
-  for (const ord of store.orders) {
-    if (ord.orderCode && searchSpace.includes(ord.orderCode)) {
+  const prioritizedOrders = [
+    ...store.orders.filter(o => o.status === 'pending' || o.status === 'underpaid'),
+    ...store.orders.filter(o => o.status !== 'pending' && o.status !== 'underpaid'),
+  ];
+  for (const ord of prioritizedOrders) {
+    if (ord.orderCode && hasOrderCodeMatch(searchSpace, ord.orderCode)) {
       return ord.orderCode;
     }
   }
@@ -2140,20 +2365,27 @@ function processSepayWebhook(
     ? store.orders.findIndex(o => o.orderCode === matchedOrderCode)
     : -1;
 
-  if (orderIdx < 0 && store.orders.length > 0) {
-    const exactAmountMatch = store.orders.find(o => o.status === 'pending' && Math.abs(o.amountVnd - transferAmount) < 100);
-    if (exactAmountMatch) {
-      matchedOrderCode = exactAmountMatch.orderCode;
+  if (orderIdx >= 0) {
+    const candidate = store.orders[orderIdx];
+    if (
+      isSepayTxConsumedByOtherOrder(store, sepayTxId, candidate.orderCode) ||
+      !isTxCreatedForOrder(transactionDate, candidate.createdAt)
+    ) {
+      orderIdx = -1;
+    }
+  }
+
+  if (orderIdx < 0 && !matchedOrderCode && transferAmount > 0) {
+    const exactPendingMatches = store.orders.filter(
+      o =>
+        o.status === 'pending' &&
+        Math.abs(o.amountVnd - transferAmount) < 100 &&
+        !isSepayTxConsumedByOtherOrder(store, sepayTxId, o.orderCode) &&
+        isTxCreatedForOrder(transactionDate, o.createdAt)
+    );
+    if (exactPendingMatches.length === 1) {
+      matchedOrderCode = exactPendingMatches[0].orderCode;
       orderIdx = store.orders.findIndex(o => o.orderCode === matchedOrderCode);
-    } else {
-      const latestPending = store.orders.find(o => o.status === 'pending');
-      if (latestPending) {
-        matchedOrderCode = latestPending.orderCode;
-        orderIdx = store.orders.findIndex(o => o.orderCode === matchedOrderCode);
-      } else if (store.orders[0]) {
-        matchedOrderCode = store.orders[0].orderCode;
-        orderIdx = 0;
-      }
     }
   }
 
@@ -2773,6 +3005,98 @@ async function adminMarkOrderPaid(req: any): Promise<{ ok: true; order: PaymentO
   return { ok: true, order: updatedOrder };
 }
 
+async function testAdminSepayApiToken(req: any): Promise<SepayApiTokenTestResult> {
+  await verifyAdminCaller(req);
+  const body = parseBody(req);
+  const store = getStore();
+
+  const rawInputToken = String(body.userApiToken ?? body.token ?? '').trim();
+  if (/[\r\n]/.test(rawInputToken) || rawInputToken.length > 512) {
+    throw new Error('Định dạng API Access Token không hợp lệ.');
+  }
+
+  let token = rawInputToken;
+  let tokenSource: 'input' | 'config' | 'env' = 'input';
+  if (!token) {
+    const resolved = getEffectiveUserApiToken(store.config);
+    token = resolved.token;
+    tokenSource = resolved.source === 'env' ? 'env' : 'config';
+  }
+
+  if (!token) {
+    throw new Error(
+      'Chưa có API Access Token từ my.sepay.vn/companyapi. Vui lòng dán token vào ô cấu hình hoặc thiết lập biến môi trường SEPAY_USER_API_TOKEN.'
+    );
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+
+  const [txOutcome, bankOutcome] = await Promise.allSettled([
+    fetch('https://my.sepay.vn/userapi/transactions/list?limit=5', {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(10000),
+    }),
+    fetch('https://my.sepay.vn/userapi/bankaccounts/list', {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(10000),
+    }),
+  ]);
+
+  if (txOutcome.status === 'rejected') {
+    throw new Error(
+      `Không thể kết nối đến máy chủ SePay: ${txOutcome.reason?.message || 'Timeout / Lỗi mạng'}`
+    );
+  }
+
+  const txResp = txOutcome.value;
+  const txJson = (await txResp.json().catch(() => null)) as any;
+  if (!txResp.ok) {
+    const errMsg = txJson?.error || txJson?.message || `Mã HTTP ${txResp.status}`;
+    throw new Error(
+      `Xác thực SePay API Access Token thất bại (${errMsg}). Vui lòng kiểm tra lại token đã tạo tại my.sepay.vn/companyapi.`
+    );
+  }
+
+  const txList = Array.isArray(txJson?.transactions) ? txJson.transactions : [];
+  let bankAccounts: SepayApiTokenTestResult['bankAccounts'] = [];
+
+  if (bankOutcome.status === 'fulfilled' && bankOutcome.value.ok) {
+    const bankJson = (await bankOutcome.value.json().catch(() => null)) as any;
+    const rawAccounts = Array.isArray(bankJson?.bankaccounts)
+      ? bankJson.bankaccounts
+      : Array.isArray(bankJson?.bank_accounts)
+      ? bankJson.bank_accounts
+      : [];
+    bankAccounts = rawAccounts.slice(0, 10).map((acc: any, idx: number) => ({
+      id: acc.id ?? idx + 1,
+      bankCode: String(acc.bank_short_name || acc.bank_brand_name || acc.bank_code || '').trim(),
+      bankName: String(acc.bank_full_name || acc.bank_short_name || acc.bank_name || '').trim(),
+      accountNumber: String(acc.account_number || '').trim(),
+      accountHolder: String(acc.account_holder_name || '').trim(),
+    }));
+  }
+
+  return {
+    ok: true,
+    message: `Kết nối API Access SePay thành công! Tìm thấy ${bankAccounts.length} tài khoản ngân hàng liên kết và ${txList.length} giao dịch gần nhất.`,
+    tokenSource,
+    transactionCount: txList.length,
+    sampleTransactions: txList.slice(0, 3).map((t: any) => ({
+      id: t.id ?? '',
+      bank: String(t.bank_brand_name || ''),
+      amount: Number(t.amount_in || t.amount_out || 0),
+      date: String(t.transaction_date || ''),
+      content: String(t.transaction_content || ''),
+    })),
+    bankAccounts,
+  };
+}
+
 async function readRawRequestBody(req: any): Promise<void> {
   if (req.rawBody !== undefined && req.body !== undefined) return;
 
@@ -2951,6 +3275,9 @@ export default async function handler(req: any, res: any) {
     if (action === 'admin-test-webhook' && req.method === 'POST') {
       return res.status(200).json(await testAdminWebhookEndpoint(req));
     }
+    if (action === 'admin-test-api-token' && req.method === 'POST') {
+      return res.status(200).json(await testAdminSepayApiToken(req));
+    }
     if (action === 'admin-order-mark-paid' && req.method === 'POST') {
       return res.status(200).json(await adminMarkOrderPaid(req));
     }
@@ -2981,6 +3308,6 @@ export default async function handler(req: any, res: any) {
   } catch (err: any) {
     const msg = err?.message || 'Lỗi xử lý yêu cầu SePay.';
     const status = msg.includes('đăng nhập') || msg.includes('hết hạn') ? 401 : msg.includes('quyền') ? 403 : 500;
-    return res.status(status).json({ ok: false, error: msg, stack: err?.stack });
+    return res.status(status).json({ ok: false, error: msg });
   }
 }

@@ -60,6 +60,7 @@ import {
   processSepayWebhook,
   saveAdminSepayConfig,
   simulateSepayDemoPayment,
+  testAdminSepayApiToken,
   testAdminWebhookEndpoint,
   updateAdminOrder,
   updateAdminUserVip,
@@ -2494,6 +2495,15 @@ Hãy trích xuất các thông tin văn bản y tế hành chính dưới dạng
     res.setHeader('Cache-Control', 'no-store');
     try {
       return res.json(await testAdminWebhookEndpoint(req));
+    } catch (err) {
+      return sendSepayError(res, err);
+    }
+  });
+
+  app.post('/api/sepay/admin-test-api-token', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      return res.json(await testAdminSepayApiToken(req));
     } catch (err) {
       return sendSepayError(res, err);
     }

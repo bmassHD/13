@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BadgeCheck,
@@ -73,35 +73,73 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
   const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<PaymentOrder | null>(null);
   const [deletingOrderCode, setDeletingOrderCode] = useState<string | null>(null);
 
-  const syncAuthVerifiedState = (nextStatus: VipStatusInfo) => {
-    window.dispatchEvent(new CustomEvent('tyt-sepay-verified-updated', { detail: nextStatus }));
+  const activeUidRef = useRef<string>(currentUser?.uid || '');
+  activeUidRef.current = currentUser?.uid || '';
+
+  const syncAuthVerifiedState = (nextStatus: VipStatusInfo, ownerUid?: string) => {
+    window.dispatchEvent(
+      new CustomEvent('tyt-sepay-verified-updated', {
+        detail: { ...nextStatus, ...(ownerUid ? { uid: ownerUid } : {}) },
+      })
+    );
   };
 
   const loadData = async () => {
+    const requestUid = currentUser?.uid || '';
     setLoading(true);
     try {
       const pubCfg = await fetchPublicSepayConfig();
+      if (activeUidRef.current !== requestUid) return;
       setConfig(pubCfg);
-      if (currentUser) {
-        const res = await fetchMyPaymentOrders();
-        setOrders(res.orders || []);
+      if (requestUid) {
+        const res = await fetchMyPaymentOrders(requestUid);
+        if (activeUidRef.current !== requestUid) return;
+        const ownedOrders = (res.orders || []).filter(o => o.uid === requestUid);
+        setOrders(ownedOrders);
         setVipStatus(res.vipStatus);
-        syncAuthVerifiedState(res.vipStatus);
+        syncAuthVerifiedState(res.vipStatus, requestUid);
+      } else {
+        setOrders([]);
+        setVipStatus({ isVip: false, source: 'none' });
       }
     } catch (err: any) {
-      showToast('error', 'Không thể tải thông tin xác minh tài khoản', err?.message);
+      if (activeUidRef.current === requestUid) {
+        showToast('error', 'Không thể tải thông tin xác minh tài khoản', err?.message);
+      }
     } finally {
-      setLoading(false);
+      if (activeUidRef.current === requestUid) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    setOrders([]);
+    setActiveOrder(null);
+    setConfirmDeleteOrder(null);
+    setLastCheckedAt(null);
+    setPollCountdown(3);
+    setCreatingPkgId(null);
+    setCheckingPayment(false);
+    setSandboxProcessing(false);
+    setVipStatus({
+      isVip: Boolean(userProfile?.isVip),
+      vipTier: userProfile?.vipTier,
+      vipPackageName: userProfile?.vipPackageName,
+      vipActivatedAt: userProfile?.vipActivatedAt,
+      vipExpiresAt: userProfile?.vipExpiresAt,
+      vipOrderCode: userProfile?.vipOrderCode,
+      source: userProfile?.isVip ? 'admin' : 'none',
+    });
     void loadData();
   }, [currentUser?.uid]);
 
   // Live 3-second polling + 1-second step countdown while SePay VietQR payment modal is open on an unpaid order
   useEffect(() => {
-    if (!activeOrder || activeOrder.status === 'paid' || !currentUser) return;
+    if (!activeOrder || activeOrder.status === 'paid' || !currentUser?.uid) return;
+    if (activeOrder.uid && activeOrder.uid !== currentUser.uid) return;
+    const pollUid = currentUser.uid;
+    const targetOrderCode = activeOrder.orderCode;
     setPollCountdown(3);
 
     const countdownTimer = window.setInterval(() => {
@@ -110,19 +148,25 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
 
     const timer = window.setInterval(async () => {
       try {
-        const res = await pollPaymentOrderStatus(activeOrder.orderCode);
+        const res = await pollPaymentOrderStatus(targetOrderCode);
+        if (activeUidRef.current !== pollUid) return;
         setActiveOrder(res.order);
         setVipStatus(res.vipStatus);
         setLastCheckedAt(new Date().toLocaleTimeString('vi-VN'));
         setPollCountdown(3);
+        setOrders(prev => {
+          const exists = prev.some(o => o.orderCode === res.order.orderCode);
+          return exists
+            ? prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o))
+            : [res.order, ...prev];
+        });
         if (res.order.status === 'paid') {
-          syncAuthVerifiedState(res.vipStatus);
+          syncAuthVerifiedState(res.vipStatus, pollUid);
           showToast(
             'success',
             'Thanh toán SePay thành công!',
             'Trạng thái Verify (Tick Xanh) đã được kích hoạt tự động cho tài khoản của bạn.'
           );
-          setOrders(prev => prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o)));
         }
       } catch {
         // non-blocking poll
@@ -132,9 +176,20 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
       window.clearInterval(countdownTimer);
       window.clearInterval(timer);
     };
-  }, [activeOrder?.orderCode, activeOrder?.status, currentUser]);
+  }, [activeOrder?.orderCode, activeOrder?.status, currentUser?.uid]);
 
   const isAlreadyVerified = Boolean(vipStatus.isVip || userProfile?.isVip);
+
+  const visibleOrders = useMemo(() => {
+    if (!currentUser?.uid) return [];
+    return orders.filter(o => o && o.orderCode && o.uid === currentUser.uid);
+  }, [orders, currentUser?.uid]);
+
+  const openOrderQrModal = (order: PaymentOrder) => {
+    setLastCheckedAt(null);
+    setPollCountdown(3);
+    setActiveOrder(order);
+  };
 
   const handleSelectPackage = async (pkg: VipPackageConfig) => {
     if (!currentUser) {
@@ -149,15 +204,19 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
       );
       return;
     }
+    const requestUid = currentUser.uid;
     setCreatingPkgId(pkg.id);
     try {
       const res = await createVipPaymentOrder({
         packageId: pkg.id,
         userName: userProfile?.organizationName || userProfile?.displayName || currentUser.email || 'Người dùng',
       });
+      if (activeUidRef.current !== requestUid) return;
       setConfig(res.config);
+      setLastCheckedAt(null);
+      setPollCountdown(3);
       setActiveOrder(res.order);
-      setOrders(prev => [res.order, ...prev]);
+      setOrders(prev => [res.order, ...prev.filter(o => o.orderCode !== res.order.orderCode)]);
     } catch (err: any) {
       showToast('error', 'Không thể tạo đơn thanh toán SePay', err?.message);
     } finally {
@@ -166,22 +225,29 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
   };
 
   const handleManualVerifyCheck = async () => {
-    if (!activeOrder) return;
+    if (!activeOrder || !currentUser?.uid) return;
+    const requestUid = currentUser.uid;
     setCheckingPayment(true);
     try {
       const res = await pollPaymentOrderStatus(activeOrder.orderCode);
+      if (activeUidRef.current !== requestUid) return;
       setActiveOrder(res.order);
       setVipStatus(res.vipStatus);
       setLastCheckedAt(new Date().toLocaleTimeString('vi-VN'));
       setPollCountdown(3);
+      setOrders(prev => {
+        const exists = prev.some(o => o.orderCode === res.order.orderCode);
+        return exists
+          ? prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o))
+          : [res.order, ...prev];
+      });
       if (res.order.status === 'paid') {
-        syncAuthVerifiedState(res.vipStatus);
+        syncAuthVerifiedState(res.vipStatus, requestUid);
         showToast(
           'success',
           'Đã nhận thanh toán qua SePay!',
           'Tài khoản của bạn đã được kích hoạt trạng thái Verify (Tick Xanh).'
         );
-        setOrders(prev => prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o)));
       } else {
         showToast(
           'info',
@@ -197,14 +263,16 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
   };
 
   const handleAdminSandboxSuccess = async () => {
-    if (!activeOrder || !isActualAdmin) return;
+    if (!activeOrder || !isActualAdmin || !currentUser?.uid) return;
+    const requestUid = currentUser.uid;
     setSandboxProcessing(true);
     try {
       const res = await runAdminSepaySandboxSuccess(activeOrder.orderCode);
+      if (activeUidRef.current !== requestUid) return;
       setActiveOrder(res.order);
       setVipStatus(res.vipStatus);
       setOrders(prev => prev.map(o => (o.orderCode === res.order.orderCode ? res.order : o)));
-      syncAuthVerifiedState(res.vipStatus);
+      syncAuthVerifiedState(res.vipStatus, requestUid);
       showToast(
         'success',
         'Sandbox thành công (Admin)!',
@@ -258,7 +326,7 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
         onExitToPortal={onExitToPortal || (() => onNavigate?.('portal'))}
         onNavigate={onNavigate}
         initialConfig={config}
-        initialOrders={orders}
+        initialOrders={visibleOrders}
         initialVipStatus={vipStatus}
         standalone={false}
       />
@@ -503,80 +571,101 @@ export const VipPremiumView: React.FC<VipPremiumViewProps> = ({
         </div>
       </div>
 
-      {/* User Orders (Includes Admin-Configured Custom Amount Orders) */}
-      {currentUser && orders.length > 0 && (
+      {/* User Orders (Strictly Scoped to Current Account, Includes Admin Custom Amount Orders) */}
+      {currentUser && (
         <div className="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Đơn Hàng Thanh Toán Của Bạn ({orders.length})
+              Đơn Hàng Thanh Toán Của Bạn ({visibleOrders.length})
             </h3>
             <span className="text-[11px] text-slate-500">
-              Bao gồm các đơn hàng được Quản trị viên cấu hình số tiền riêng
+              Hiển thị riêng lịch sử giao dịch thuộc tài khoản đang đăng nhập
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {orders.map(order => (
-              <div
-                key={order.orderCode}
-                className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-3"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-slate-900 dark:text-white">{order.orderCode}</span>
-                    {order.customAmountConfiguredByAdmin && (
-                      <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
-                        Giá cấu hình riêng
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">{order.packageName}</div>
-                  <div className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
-                    {formatVnd(order.amountVnd)}
-                  </div>
-                </div>
-
-                <div className="shrink-0 flex flex-col items-end gap-1.5">
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      order.status === 'paid'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+          {visibleOrders.length === 0 ? (
+            <div className="p-5 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 text-center text-xs text-slate-500 dark:text-slate-400">
+              {loading
+                ? 'Đang đồng bộ danh sách đơn hàng của tài khoản...'
+                : 'Tài khoản này chưa có đơn hàng thanh toán SePay nào.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {visibleOrders.map(order => (
+                <div
+                  key={order.orderCode}
+                  className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{order.orderCode}</span>
+                      {order.customAmountConfiguredByAdmin && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                          Giá cấu hình riêng
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">{order.packageName}</div>
+                    <div className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                      {formatVnd(order.amountVnd)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {order.status === 'paid' && order.paidAt
+                        ? `Xác nhận lúc ${new Date(order.paidAt).toLocaleString('vi-VN')}${
+                            order.sepayReferenceCode ? ` · Mã GD: ${order.sepayReferenceCode}` : ''
+                          }`
                         : order.status === 'underpaid'
-                        ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                    }`}
-                  >
-                    {order.status === 'paid'
-                      ? 'Đã thanh toán'
-                      : order.status === 'underpaid'
-                      ? 'Chuyển thiếu tiền'
-                      : 'Chờ thanh toán'}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {order.status !== 'paid' && (
+                        ? `Đã nhận ${formatVnd(order.paidAmountVnd || 0)} / ${formatVnd(order.amountVnd)}`
+                        : `Tạo lúc ${new Date(order.createdAt).toLocaleString('vi-VN')}`}
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 flex flex-col items-end gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        order.status === 'paid'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : order.status === 'underpaid'
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                          : order.status === 'cancelled'
+                          ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {order.status === 'paid'
+                        ? 'Đã thanh toán'
+                        : order.status === 'underpaid'
+                        ? 'Chuyển thiếu tiền'
+                        : order.status === 'cancelled'
+                        ? 'Đã hủy'
+                        : 'Chờ thanh toán'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {order.status !== 'paid' && order.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => openOrderQrModal(order)}
+                          className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer"
+                        >
+                          Mở mã QR thanh toán
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setActiveOrder(order)}
-                        className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer"
+                        disabled={deletingOrderCode === order.orderCode}
+                        onClick={() => setConfirmDeleteOrder(order)}
+                        className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800/80 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                        title="Xóa đơn hàng này"
                       >
-                        Mở mã QR thanh toán
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Xóa</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={deletingOrderCode === order.orderCode}
-                      onClick={() => setConfirmDeleteOrder(order)}
-                      className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800/80 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                      title="Xóa đơn hàng này"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Xóa</span>
-                    </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
