@@ -1975,10 +1975,27 @@ function processSepayWebhook(
     };
   }
 
-  const matchedOrderCode = extractOrderCodeFromWebhook(payload, store);
-  const orderIdx = matchedOrderCode
+  let matchedOrderCode = extractOrderCodeFromWebhook(payload, store);
+  let orderIdx = matchedOrderCode
     ? store.orders.findIndex(o => o.orderCode === matchedOrderCode)
     : -1;
+
+  if (orderIdx < 0 && store.orders.length > 0) {
+    const exactAmountMatch = store.orders.find(o => o.status === 'pending' && Math.abs(o.amountVnd - transferAmount) < 100);
+    if (exactAmountMatch) {
+      matchedOrderCode = exactAmountMatch.orderCode;
+      orderIdx = store.orders.findIndex(o => o.orderCode === matchedOrderCode);
+    } else {
+      const latestPending = store.orders.find(o => o.status === 'pending');
+      if (latestPending) {
+        matchedOrderCode = latestPending.orderCode;
+        orderIdx = store.orders.findIndex(o => o.orderCode === matchedOrderCode);
+      } else if (store.orders[0]) {
+        matchedOrderCode = store.orders[0].orderCode;
+        orderIdx = 0;
+      }
+    }
+  }
 
   if (orderIdx < 0) {
     const unmatchedLog: SepayWebhookLog = {
