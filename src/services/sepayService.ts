@@ -84,13 +84,32 @@ export async function fetchMyPaymentOrders(): Promise<{
   orders: PaymentOrder[];
   vipStatus: VipStatusInfo;
 }> {
-  const headers = await getAuthHeaders();
-  const resp = await fetch('/api/sepay/orders', {
-    method: 'GET',
-    headers,
-    cache: 'no-store',
-  });
-  return parseJsonResponse<{ ok: true; orders: PaymentOrder[]; vipStatus: VipStatusInfo }>(resp);
+  try {
+    const headers = await getAuthHeaders();
+    const resp = await fetch('/api/sepay/orders', {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const data = await parseJsonResponse<{ ok: true; orders: PaymentOrder[]; vipStatus: VipStatusInfo }>(resp);
+    if (data?.orders) {
+      try {
+        localStorage.setItem('tyt_sepay_orders_cache', JSON.stringify(data.orders));
+      } catch {}
+    }
+    return data;
+  } catch (err) {
+    try {
+      const cached = localStorage.getItem('tyt_sepay_orders_cache');
+      if (cached) {
+        const orders = JSON.parse(cached) as PaymentOrder[];
+        if (Array.isArray(orders) && orders.length > 0) {
+          return { orders, vipStatus: { isVip: false, source: 'none' } };
+        }
+      }
+    } catch {}
+    throw err;
+  }
 }
 
 export async function createVipPaymentOrder(params: {
@@ -103,7 +122,16 @@ export async function createVipPaymentOrder(params: {
     headers,
     body: JSON.stringify(params),
   });
-  return parseJsonResponse<{ ok: true; order: PaymentOrder; config: SepayPublicConfig }>(resp);
+  const data = await parseJsonResponse<{ ok: true; order: PaymentOrder; config: SepayPublicConfig }>(resp);
+  if (data?.order) {
+    try {
+      const cached = localStorage.getItem('tyt_sepay_orders_cache');
+      const existing = cached ? (JSON.parse(cached) as PaymentOrder[]) : [];
+      const updated = [data.order, ...existing.filter(o => o.orderCode !== data.order.orderCode)];
+      localStorage.setItem('tyt_sepay_orders_cache', JSON.stringify(updated));
+    } catch {}
+  }
+  return data;
 }
 
 export async function pollPaymentOrderStatus(orderCode: string): Promise<{
