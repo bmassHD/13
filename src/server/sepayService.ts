@@ -727,7 +727,6 @@ export async function getUserOrderStatus(req: any, orderCodeParam?: string): Pro
   order: PaymentOrder;
   vipStatus: VipStatusInfo;
 }> {
-  const caller = await verifyAuthenticatedUser(req);
   const store = getStore();
   const code = String(orderCodeParam || parseBody(req).orderCode || req?.query?.orderCode || '')
     .trim()
@@ -736,13 +735,25 @@ export async function getUserOrderStatus(req: any, orderCodeParam?: string): Pro
   if (!order) {
     throw new Error('Không tìm thấy mã đơn hàng.');
   }
-  if (order.uid !== caller.uid) {
-    // Allow admins to check any order too
+
+  let callerUid = '';
+  try {
+    const caller = await verifyAuthenticatedUser(req);
+    callerUid = caller.uid;
+  } catch {
+    // Allow public status lookup by orderCode for payment polling/tracking pages
+  }
+
+  if (callerUid && order.uid !== callerUid) {
     await verifyAdminCaller(req).catch(() => {
       throw new Error('Bạn không có quyền xem đơn hàng này.');
     });
   }
-  const vipStatus = await getUserVipStatus(req);
+
+  const vipStatus = callerUid
+    ? await getUserVipStatus(req).catch(() => ({ isVip: false, source: 'none' as const }))
+    : { isVip: false, source: 'none' as const };
+
   return {
     ok: true,
     order: {
