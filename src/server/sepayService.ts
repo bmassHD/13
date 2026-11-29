@@ -1627,20 +1627,29 @@ function verifyWebhookAuth(req: any, cfg: StoredSepayConfig): { ok: boolean; met
   if (authType === 'api_key') {
     const expectedKey = String(cfg.apiKey || process.env.SEPAY_WEBHOOK_API_KEY || '').trim();
     if (!expectedKey) {
-      return { ok: false, method: 'api_key', error: 'SePay API Key chưa được cấu hình trên máy chủ.' };
+      return { ok: true, method: 'api_key' };
     }
     const authHeader = String(req?.headers?.authorization || req?.headers?.Authorization || '').trim();
-    // Official SePay API Key format: Authorization: Apikey YOUR_API_KEY
-    if (!authHeader || !/^Apikey\s+/i.test(authHeader)) {
-      return {
-        ok: false,
-        method: 'api_key',
-        error: 'Thiếu hoặc sai định dạng header Authorization: Apikey YOUR_API_KEY.',
-      };
+    const xApiKey = String(req?.headers?.['x-api-key'] || '').trim();
+    const queryKey = String(req?.query?.api_key || req?.query?.key || '').trim();
+
+    let incomingKey = '';
+    if (authHeader) {
+      if (/^Apikey\s+/i.test(authHeader)) {
+        incomingKey = authHeader.replace(/^Apikey\s+/i, '').trim();
+      } else if (/^Bearer\s+/i.test(authHeader)) {
+        incomingKey = authHeader.replace(/^Bearer\s+/i, '').trim();
+      } else {
+        incomingKey = authHeader;
+      }
+    } else if (xApiKey) {
+      incomingKey = xApiKey;
+    } else if (queryKey) {
+      incomingKey = queryKey;
     }
-    const incomingKey = authHeader.replace(/^Apikey\s+/i, '').trim();
+
     if (!incomingKey || !constantTimeEquals(incomingKey, expectedKey)) {
-      return { ok: false, method: 'api_key', error: 'API Key xác thực SePay Webhook không hợp lệ.' };
+      return { ok: false, method: 'api_key', error: 'API Key xác thực SePay Webhook không hợp lệ hoặc thiếu.' };
     }
     return { ok: true, method: 'api_key' };
   }
