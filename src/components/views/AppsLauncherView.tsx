@@ -241,8 +241,8 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               <h1 className="text-lg sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
                 Ứng Dụng Y Tế &amp; Tiện Ích Số
               </h1>
-              <p className="hidden sm:block text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                Chạm biểu tượng để mở nhanh dịch vụ y tế, cổng công dân hoặc ghim ứng dụng vào mục yêu thích
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                Mở nhanh dịch vụ y tế &amp; ghim ứng dụng yêu thích.
               </p>
             </div>
           </div>

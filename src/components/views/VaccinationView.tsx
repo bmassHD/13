@@ -498,8 +498,8 @@ export const VaccinationView: React.FC<VaccinationViewProps> = ({
                 Mạng Lưới Điểm Tiêm &amp; Lịch Tiêm Chủng Chi Tiết
               </h1>
 
-              <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                Tra cứu trực tiếp điểm tiêm chính, điểm tiêm phụ gần bạn nhất cùng danh sách đợt tiêm chủng chi tiết triển khai tại từng điểm.
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                Tra cứu điểm tiêm gần nhất và các đợt tiêm chủng đang triển khai.
               </p>
             </div>
 

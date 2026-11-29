@@ -125,12 +125,6 @@ import {
   estimateDrivingMinutes,
 } from '../portal/StationMapSection';
 import {
-  lookupCitizenByCccd,
-  parseAddressIntoAdministrativeParts,
-  CitizenDatabaseLookupRecord,
-  ParsedAdministrativeAddress,
-} from '../../utils/citizenDatabaseLookup';
-import {
   getStationDepartmentOptions,
   resolveDepartmentOptionValue,
   isNonAdminHealthStaffAccount,
@@ -337,17 +331,6 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
   const [identityExpanded, setIdentityExpanded] = useState(false);
   const [nfcFallbackModalOpen, setNfcFallbackModalOpen] = useState(false);
   const [nfcFallbackInput, setNfcFallbackInput] = useState('');
-  const [lookingUpCccd, setLookingUpCccd] = useState(false);
-  const [cccdLookupStatus, setCccdLookupStatus] = useState<
-    'idle' | 'found' | 'not_found' | 'error'
-  >('idle');
-  const [matchedCitizenRecord, setMatchedCitizenRecord] = useState<
-    (CitizenDatabaseLookupRecord &
-      ParsedAdministrativeAddress & { rawLookupDigits?: string; isMasked?: boolean }) | null
-  >(null);
-  const [cccdLookupMessage, setCccdLookupMessage] = useState<string | null>(null);
-  const lastLookedUpCccdRef = useRef<string>('');
-
   const isSuperAdmin = Boolean(isPrimaryAdmin || userProfile?.role === 'super_admin');
   const canViewFullIdentity = Boolean(isAdmin);
   const allowIdentityEditByAdmin = isSuperAdmin || Boolean(userProfile?.allowIdentityEditByAdmin);
@@ -356,9 +339,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
       (userProfile?.identityVerifiedFromDatabase || userProfile?.citizenIdVerified) &&
       !allowIdentityEditByAdmin
   );
-  const isCoreIdentityLocked = Boolean(
-    !isSuperAdmin && (isProfileLocked || (!allowIdentityEditByAdmin && matchedCitizenRecord))
-  );
+  const isCoreIdentityLocked = Boolean(!isSuperAdmin && isProfileLocked);
   const isCccdLocked = isProfileLocked;
   const isPhoneLocked = Boolean(
     !isSuperAdmin && (isProfileLocked || (userProfile?.phoneVerified && !allowIdentityEditByAdmin))
@@ -368,204 +349,6 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
       !allowIdentityEditByAdmin &&
       userProfile?.identityVerifiedFromDatabase
   );
-  const shouldMaskLookupPreview = Boolean(
-    matchedCitizenRecord && !canViewFullIdentity && !allowIdentityEditByAdmin
-  );
-
-  const cccdLookupEnabled = settings?.cccdLookupEnabled !== false;
-
-  useEffect(() => {
-    if (!cccdLookupEnabled) {
-      setMatchedCitizenRecord(null);
-      setCccdLookupStatus('idle');
-      setCccdLookupMessage(null);
-      lastLookedUpCccdRef.current = '';
-    }
-  }, [cccdLookupEnabled]);
-
-  const handleLookupCccdInDatabase = async (rawValue?: string, silent = false) => {
-    if (!cccdLookupEnabled) {
-      setMatchedCitizenRecord(null);
-      setCccdLookupStatus('idle');
-      setCccdLookupMessage(null);
-      if (!silent) {
-        showToast(
-          'info',
-          'Tra cứu CCCD đang tạm tắt',
-          'Quản trị viên đã tắt tra cứu tự động để bảo mật dữ liệu. Vui lòng điền thông tin thủ công bên dưới.'
-        );
-      }
-      return;
-    }
-
-    const digits = String(rawValue ?? profileForm.citizenId ?? '')
-      .replace(/\D/g, '')
-      .trim();
-
-    if (digits.length < 9 || digits.length > 12) {
-      if (!silent) {
-        showToast('warning', 'Số CCCD chưa hợp lệ', 'Vui lòng nhập đủ 9 đến 12 chữ số CCCD/CMND.');
-      }
-      return;
-    }
-
-    lastLookedUpCccdRef.current = digits;
-    setLookingUpCccd(true);
-    setCccdLookupMessage(null);
-
-    try {
-      const idToken = await currentUser?.getIdToken().catch(() => null);
-      const res = await lookupCitizenByCccd(digits, { idToken, action: 'lookup' });
-      if (res.disabled) {
-        setMatchedCitizenRecord(null);
-        setCccdLookupStatus('idle');
-        setCccdLookupMessage(null);
-        if (!silent) {
-          showToast(
-            'info',
-            'Tra cứu CCCD đang tạm tắt',
-            res.error || 'Vui lòng nhập thông tin thủ công bên dưới.'
-          );
-        }
-        return;
-      }
-      if (res.found && res.record) {
-        const shouldMask = Boolean(res.isMasked || !canViewFullIdentity);
-        if (shouldMask) {
-          const maskedRecord: CitizenDatabaseLookupRecord &
-            ParsedAdministrativeAddress & { rawLookupDigits?: string; isMasked?: boolean } = {
-            citizenId: maskVerifiedValue(res.record.citizenId || digits, 'cccd'),
-            displayName: res.record.displayName.startsWith('****')
-              ? res.record.displayName
-              : maskNameForLookup(res.record.displayName),
-            dob: res.record.dob,
-            dobRaw: res.record.dobRaw,
-            gender: '****',
-            permanentAddress: res.record.permanentAddress.startsWith('****')
-              ? res.record.permanentAddress
-              : maskAddressForLookup(res.record.permanentAddress),
-            currentAddress: res.record.currentAddress.startsWith('****')
-              ? res.record.currentAddress
-              : maskAddressForLookup(res.record.currentAddress),
-            fullAddress: res.record.fullAddress.startsWith('****')
-              ? res.record.fullAddress
-              : maskAddressForLookup(res.record.fullAddress),
-            provinceCode: '',
-            provinceName: '',
-            wardCode: '',
-            wardName: '',
-            address: '',
-            rawLookupDigits: digits,
-            isMasked: true,
-          };
-          setMatchedCitizenRecord(maskedRecord);
-          setCccdLookupStatus('found');
-          setCccdLookupMessage(
-            'Tìm thấy thông tin công dân trong cơ sở dữ liệu. Hệ thống ẩn bớt dữ liệu nhạy cảm và hiển thị đầy đủ Ngày sinh để bạn đối chiếu xác nhận.'
-          );
-          setProfileForm(prev => ({
-            ...prev,
-            citizenId: digits,
-            dob: res.record!.dob || prev.dob,
-          }));
-        } else {
-          const parsedAddr = parseAddressIntoAdministrativeParts(
-            res.record.fullAddress,
-            provincesList
-          );
-          const combined = {
-            ...res.record,
-            ...parsedAddr,
-            rawLookupDigits: digits,
-            isMasked: false,
-          };
-          setMatchedCitizenRecord(combined);
-          setCccdLookupStatus('found');
-          setCccdLookupMessage(
-            'Tìm thấy thông tin công dân trong cơ sở dữ liệu. Vui lòng kiểm tra kỹ và nhấn "Xác nhận đúng thông tin & Khóa hồ sơ".'
-          );
-          setProfileForm(prev => ({
-            ...prev,
-            citizenId: res.record!.citizenId,
-            displayName: res.record!.displayName,
-            dob: res.record!.dob,
-            gender: res.record!.gender === '****' ? 'Nam' : res.record!.gender,
-            provinceCode: parsedAddr.provinceCode,
-            provinceName: parsedAddr.provinceName,
-            wardCode: parsedAddr.wardCode,
-            wardName: parsedAddr.wardName,
-            address: parsedAddr.address,
-          }));
-        }
-        if (!silent) {
-          showToast(
-            'success',
-            'Đã tìm thấy thông tin CCCD',
-            shouldMask
-              ? 'Vui lòng đối chiếu thông tin rút gọn và Ngày sinh rồi bấm xác nhận để khóa hồ sơ.'
-              : 'Thông tin Họ tên, Ngày sinh, Giới tính và Địa chỉ đã được tự động điền. Vui lòng xác nhận để khóa hồ sơ.'
-          );
-        }
-      } else {
-        setMatchedCitizenRecord(null);
-        setCccdLookupStatus('not_found');
-        setCccdLookupMessage(
-          'Số CCCD này chưa có trong cơ sở dữ liệu dân cư — Bạn vui lòng nhập thủ công các thông tin bên dưới như bình thường.'
-        );
-        if (!silent) {
-          showToast(
-            'info',
-            'Không có trong cơ sở dữ liệu CCCD',
-            'Bạn có thể nhập thủ công Họ tên, Ngày sinh, Giới tính và Địa chỉ như bình thường.'
-          );
-        }
-      }
-    } catch (err: any) {
-      setMatchedCitizenRecord(null);
-      setCccdLookupStatus('error');
-      setCccdLookupMessage(err?.message || 'Không thể tra cứu cơ sở dữ liệu CCCD.');
-      if (!silent) {
-        showToast('error', 'Lỗi tra cứu CCCD', err?.message || 'Vui lòng thử lại.');
-      }
-    } finally {
-      setLookingUpCccd(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!matchedCitizenRecord || matchedCitizenRecord.isMasked || provincesList.length === 0) return;
-    if (matchedCitizenRecord.provinceCode) return;
-    const parsedAddr = parseAddressIntoAdministrativeParts(
-      matchedCitizenRecord.fullAddress,
-      provincesList
-    );
-    if (parsedAddr.provinceCode || parsedAddr.wardCode) {
-      setMatchedCitizenRecord(prev => (prev ? { ...prev, ...parsedAddr } : prev));
-      setProfileForm(prev => ({
-        ...prev,
-        provinceCode: parsedAddr.provinceCode,
-        provinceName: parsedAddr.provinceName,
-        wardCode: parsedAddr.wardCode,
-        wardName: parsedAddr.wardName,
-        address: parsedAddr.address,
-      }));
-    }
-  }, [provincesList, matchedCitizenRecord]);
-
-  useEffect(() => {
-    if (!cccdLookupEnabled) return;
-    if (!editingProfile) return;
-    if (userProfile?.citizenIdVerified && !allowIdentityEditByAdmin) return;
-    const digits = (profileForm.citizenId || '').replace(/\D/g, '').trim();
-    if (digits.length !== 10 && digits.length !== 12) return;
-    if (lastLookedUpCccdRef.current === digits) return;
-
-    const timer = window.setTimeout(() => {
-      void handleLookupCccdInDatabase(digits, true);
-    }, 300);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profileForm.citizenId, editingProfile, userProfile?.citizenIdVerified, allowIdentityEditByAdmin, cccdLookupEnabled]);
 
   const handleConfirmNfcFallback = (e: React.FormEvent) => {
     e.preventDefault();
@@ -580,9 +363,6 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
     }));
     setNfcFallbackModalOpen(false);
     showToast('success', 'Đã nhận số CCCD qua NFC mô phỏng', `Số CCCD: ${cleaned}`);
-    if (cccdLookupEnabled && (!userProfile?.citizenIdVerified || allowIdentityEditByAdmin)) {
-      void handleLookupCccdInDatabase(cleaned, false);
-    }
   };
 
   const handleNfcScanCccd = async () => {
@@ -606,9 +386,6 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
               citizenId: text,
             }));
             showToast('success', 'Đọc thẻ NFC CCCD thành công', `Số CCCD: ${text}`);
-            if (cccdLookupEnabled && (!userProfile?.citizenIdVerified || allowIdentityEditByAdmin)) {
-              void handleLookupCccdInDatabase(text, false);
-            }
             break;
           }
         }
@@ -1462,73 +1239,6 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
     }
   };
 
-  const handleConfirmMatchedCitizenIdentity = async () => {
-    if (!matchedCitizenRecord) return;
-    const targetDigits =
-      matchedCitizenRecord.rawLookupDigits ||
-      matchedCitizenRecord.citizenId.replace(/\D/g, '') ||
-      (profileForm.citizenId || '').replace(/\D/g, '');
-    if (targetDigits.length < 9) {
-      showToast('error', 'Số CCCD không hợp lệ');
-      return;
-    }
-    setLockingCccd(true);
-    try {
-      let fullRecord = matchedCitizenRecord;
-      if (
-        matchedCitizenRecord.isMasked ||
-        matchedCitizenRecord.displayName.startsWith('****') ||
-        matchedCitizenRecord.gender === '****'
-      ) {
-        const idToken = await currentUser?.getIdToken().catch(() => null);
-        const confirmRes = await lookupCitizenByCccd(targetDigits, {
-          idToken,
-          action: 'confirm',
-        });
-        if (!confirmRes.found || !confirmRes.record) {
-          throw new Error('Không thể xác thực thông tin công dân từ cơ sở dữ liệu CCCD.');
-        }
-        const parsedAddr = parseAddressIntoAdministrativeParts(
-          confirmRes.record.fullAddress,
-          provincesList
-        );
-        fullRecord = {
-          ...confirmRes.record,
-          ...parsedAddr,
-          rawLookupDigits: targetDigits,
-          isMasked: false,
-        };
-      }
-
-      const verifiedGender: 'Nam' | 'Nữ' | 'Khác' =
-        fullRecord.gender === 'Nữ' ? 'Nữ' : fullRecord.gender === 'Khác' ? 'Khác' : 'Nam';
-
-      await verifyAndLockCitizenId(fullRecord.citizenId, {
-        displayName: fullRecord.displayName,
-        dob: fullRecord.dob,
-        gender: verifiedGender,
-        provinceCode: fullRecord.provinceCode,
-        provinceName: fullRecord.provinceName,
-        wardCode: fullRecord.wardCode,
-        wardName: fullRecord.wardName,
-        address: fullRecord.address || fullRecord.fullAddress,
-      });
-      setMatchedCitizenRecord(null);
-      setCccdLookupStatus('idle');
-      setCccdLookupMessage(null);
-      setEditingProfile(false);
-      showToast(
-        'success',
-        'Đã xác minh & khóa thông tin định danh',
-        'Thông tin định danh đã được xác thực và bảo vệ.'
-      );
-    } catch (err: any) {
-      showToast('error', 'Không thể xác nhận & khóa thông tin', err?.message);
-    } finally {
-      setLockingCccd(false);
-    }
-  };
-
   const handleVerifyAndLockCccd = async (rawValue?: string) => {
     const target = (rawValue ?? profileForm.citizenId ?? userProfile?.citizenId ?? '').trim();
     if (!target) {
@@ -1537,103 +1247,41 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
     }
 
     const targetDigits = target.replace(/\D/g, '');
-    if (
-      matchedCitizenRecord &&
-      (matchedCitizenRecord.rawLookupDigits === targetDigits ||
-        matchedCitizenRecord.citizenId === targetDigits)
-    ) {
-      await handleConfirmMatchedCitizenIdentity();
+    if (targetDigits.length < 9 || targetDigits.length > 12) {
+      showToast('error', 'Số CCCD không hợp lệ', 'Số CCCD/CMND phải gồm từ 9 đến 12 chữ số.');
+      return;
+    }
+
+    if (!profileForm.displayName?.trim()) {
+      setIdentityExpanded(true);
+      setEditingProfile(true);
+      showToast(
+        'warning',
+        'Vui lòng nhập đầy đủ thông tin trước khi khóa',
+        'Hãy nhập Họ và tên, Ngày sinh, Giới tính, Địa chỉ trước khi xác minh & khóa hồ sơ.'
+      );
       return;
     }
 
     setLockingCccd(true);
     try {
-      if (cccdLookupEnabled) {
-        const idToken = await currentUser?.getIdToken().catch(() => null);
-        const lookup = await lookupCitizenByCccd(targetDigits, { idToken, action: 'lookup' });
-        if (lookup.found && lookup.record && !lookup.disabled) {
-          const shouldMask = Boolean(lookup.isMasked || !canViewFullIdentity);
-          lastLookedUpCccdRef.current = targetDigits;
-          if (shouldMask) {
-            setMatchedCitizenRecord({
-              citizenId: maskVerifiedValue(lookup.record.citizenId || targetDigits, 'cccd'),
-              displayName: lookup.record.displayName.startsWith('****')
-                ? lookup.record.displayName
-                : maskNameForLookup(lookup.record.displayName),
-              dob: lookup.record.dob,
-              dobRaw: lookup.record.dobRaw,
-              gender: '****',
-              permanentAddress: maskAddressForLookup(lookup.record.permanentAddress),
-              currentAddress: maskAddressForLookup(lookup.record.currentAddress),
-              fullAddress: lookup.record.fullAddress.startsWith('****')
-                ? lookup.record.fullAddress
-                : maskAddressForLookup(lookup.record.fullAddress),
-              provinceCode: '',
-              provinceName: '',
-              wardCode: '',
-              wardName: '',
-              address: '',
-              rawLookupDigits: targetDigits,
-              isMasked: true,
-            });
-            setProfileForm(prev => ({
-              ...prev,
-              citizenId: targetDigits,
-              dob: lookup.record!.dob || prev.dob,
-            }));
-          } else {
-            const parsedAddr = parseAddressIntoAdministrativeParts(
-              lookup.record.fullAddress,
-              provincesList
-            );
-            setMatchedCitizenRecord({
-              ...lookup.record,
-              ...parsedAddr,
-              rawLookupDigits: targetDigits,
-              isMasked: false,
-            });
-            setProfileForm(prev => ({
-              ...prev,
-              citizenId: lookup.record!.citizenId,
-              displayName: lookup.record!.displayName,
-              dob: lookup.record!.dob,
-              gender: lookup.record!.gender === '****' ? 'Nam' : lookup.record!.gender,
-              provinceCode: parsedAddr.provinceCode,
-              provinceName: parsedAddr.provinceName,
-              wardCode: parsedAddr.wardCode,
-              wardName: parsedAddr.wardName,
-              address: parsedAddr.address,
-            }));
-          }
-          setCccdLookupStatus('found');
-          setCccdLookupMessage(
-            'Tìm thấy thông tin công dân trong cơ sở dữ liệu. Vui lòng kiểm tra kỹ và nhấn "Xác nhận đúng thông tin & Khóa hồ sơ".'
-          );
-          setIdentityExpanded(true);
-          setEditingProfile(true);
-          showToast(
-            'info',
-            'Vui lòng kiểm tra & xác nhận thông tin',
-            'Nhấn "Xác nhận đúng thông tin & Khóa hồ sơ" để hoàn tất.'
-          );
-          return;
-        }
-      }
-
-      if (!profileForm.displayName?.trim()) {
-        setIdentityExpanded(true);
-        setEditingProfile(true);
-        showToast(
-          'warning',
-          'Vui lòng nhập đầy đủ thông tin trước khi khóa',
-          'Hãy nhập Họ và tên, Ngày sinh, Giới tính, Địa chỉ trước khi xác minh & khóa hồ sơ.'
-        );
-        return;
-      }
-
       await updateProfileData(profileForm);
-      await verifyAndLockCitizenId(target);
-      showToast('success', 'Đã xác minh & khoá toàn bộ hồ sơ', 'Số CCCD và thông tin định danh đã được khóa cho tài khoản.');
+      await verifyAndLockCitizenId(targetDigits, {
+        displayName: profileForm.displayName,
+        dob: profileForm.dob,
+        gender: profileForm.gender || 'Nam',
+        provinceCode: profileForm.provinceCode,
+        provinceName: profileForm.provinceName,
+        wardCode: profileForm.wardCode,
+        wardName: profileForm.wardName,
+        address: profileForm.address,
+      });
+      setEditingProfile(false);
+      showToast(
+        'success',
+        'Đã xác minh & khoá toàn bộ hồ sơ',
+        'Số CCCD và thông tin định danh đã được khóa cho tài khoản.'
+      );
     } catch (err: any) {
       showToast('error', 'Không thể xác minh CCCD', err?.message);
     } finally {
@@ -1820,10 +1468,6 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
       );
       return;
     }
-    if (matchedCitizenRecord && !userProfile?.citizenIdVerified && !allowIdentityEditByAdmin) {
-      await handleConfirmMatchedCitizenIdentity();
-      return;
-    }
     setSavingProfile(true);
     try {
       await updateProfileData(profileForm);
@@ -1835,7 +1479,6 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
           department: profileForm.department,
         });
       }
-      setMatchedCitizenRecord(null);
       setEditingProfile(false);
       showToast('success', 'Đã lưu hồ sơ định danh', 'Thông tin cá nhân đã được đồng bộ.');
     } catch (err: any) {
@@ -2135,7 +1778,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                 }`}
               >
                 <BadgeCheck className="w-4 h-4 shrink-0" />
-                <span>{userProfile?.isVip ? 'Site Verified & Quyền lợi' : 'Mua Verify (SePay)'}</span>
+                <span>{userProfile?.isVip ? 'Đã xác minh' : 'Mua Verify'}</span>
               </button>
               {isAdmin ? (
                 <button
@@ -2568,7 +2211,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         {hasCitizenVerified
                           ? 'Đã hoàn thiện thông tin CCCD và số điện thoại liên lạc'
-                          : 'Nhập số CCCD để tự động điền thông tin từ cơ sở dữ liệu (hoặc nhập thủ công)'}
+                          : 'Cập nhật số CCCD, số điện thoại và thông tin cư trú cá nhân'}
                       </p>
                     </div>
                     <span className="p-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 group-hover:bg-emerald-50 dark:group-hover:bg-emerald-950/50 group-hover:text-emerald-600 transition-colors shrink-0">
@@ -2756,21 +2399,9 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                           </span>
                         ) : (
                           <div className="flex flex-wrap items-center gap-2.5">
-                            {cccdLookupEnabled && (
-                              <button
-                                type="button"
-                                disabled={lookingUpCccd || (profileForm.citizenId || '').replace(/\D/g, '').length < 9}
-                                onClick={() => void handleLookupCccdInDatabase(profileForm.citizenId, false)}
-                                className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                <Search className="w-3.5 h-3.5" />
-                                <span>{lookingUpCccd ? 'Đang tra cứu...' : 'Tra cứu CCCD'}</span>
-                              </button>
-                            )}
                             {!allowIdentityEditByAdmin &&
                               profileForm.citizenId &&
-                              profileForm.citizenId.replace(/\D/g, '').length >= 9 &&
-                              !matchedCitizenRecord && (
+                              profileForm.citizenId.replace(/\D/g, '').length >= 9 && (
                                 <button
                                   type="button"
                                   disabled={lockingCccd}
@@ -2805,136 +2436,12 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                               : profileForm.citizenId || ''
                           }
                           onChange={e => {
-                            const val = e.target.value;
-                            if (matchedCitizenRecord) {
-                              setMatchedCitizenRecord(null);
-                            }
-                            if (cccdLookupStatus !== 'idle') {
-                              setCccdLookupStatus('idle');
-                              setCccdLookupMessage(null);
-                            }
-                            lastLookedUpCccdRef.current = '';
-                            setProfileForm({ ...profileForm, citizenId: val });
+                            setProfileForm({ ...profileForm, citizenId: e.target.value });
                           }}
-                          placeholder={
-                            cccdLookupEnabled
-                              ? 'Nhập số CCCD (10 hoặc 12 số) để tự động tra cứu...'
-                              : 'Nhập số CCCD (9-12 số) và điền thông tin thủ công bên dưới...'
-                          }
+                          placeholder="Nhập số CCCD (9-12 số) và điền thông tin bên dưới..."
                           className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-70"
                         />
                       </div>
-                      {!cccdLookupEnabled && !isCccdLocked && (
-                        <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                          <ShieldCheck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                          <span>
-                            Chế độ nhập thủ công bảo mật: Tính năng tự động quét tra cứu CCCD đang tắt, vui lòng tự điền đầy đủ thông tin bên dưới.
-                          </span>
-                        </p>
-                      )}
-
-                      {matchedCitizenRecord && !allowIdentityEditByAdmin && !userProfile?.citizenIdVerified && (
-                        <div className="mt-2.5 p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 space-y-2.5 text-xs">
-                          <div className="flex items-start gap-2 text-emerald-900 dark:text-emerald-200">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                            <div>
-                              <div className="font-bold">Đã tìm thấy thông tin công dân trong cơ sở dữ liệu CCCD</div>
-                              <p className="text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5">
-                                {shouldMaskLookupPreview
-                                  ? 'Thông tin tra cứu được rút gọn bảo mật (hiển thị đầy đủ Ngày sinh). Vui lòng kiểm tra và bấm Xác nhận đúng thông tin & Khóa hồ sơ.'
-                                  : 'Hệ thống đã tự động điền thông tin bên dưới. Vui lòng kiểm tra đúng thông tin và bấm Xác nhận đúng thông tin & Khóa hồ sơ.'}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-emerald-200/70 dark:border-emerald-800/60 text-[11px]">
-                            <div>
-                              <span className="text-slate-500">Họ và tên: </span>
-                              <strong className="text-slate-900 dark:text-white">
-                                {shouldMaskLookupPreview
-                                  ? maskNameForLookup(matchedCitizenRecord.displayName)
-                                  : matchedCitizenRecord.displayName}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Số CCCD: </span>
-                              <strong className="font-mono text-slate-900 dark:text-white">
-                                {shouldMaskLookupPreview
-                                  ? maskVerifiedValue(
-                                      matchedCitizenRecord.rawLookupDigits || matchedCitizenRecord.citizenId,
-                                      'cccd'
-                                    )
-                                  : matchedCitizenRecord.citizenId}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Ngày sinh: </span>
-                              <strong className="text-slate-900 dark:text-white">
-                                {matchedCitizenRecord.dobRaw || matchedCitizenRecord.dob}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Giới tính: </span>
-                              <strong className="text-slate-900 dark:text-white">
-                                {shouldMaskLookupPreview
-                                  ? maskGenderForLookup(matchedCitizenRecord.gender)
-                                  : matchedCitizenRecord.gender}
-                              </strong>
-                            </div>
-                            <div className="sm:col-span-2">
-                              <span className="text-slate-500">Địa chỉ cụ thể: </span>
-                              <strong className="text-slate-900 dark:text-white">
-                                {shouldMaskLookupPreview
-                                  ? matchedCitizenRecord.fullAddress.startsWith('****')
-                                    ? matchedCitizenRecord.fullAddress
-                                    : maskAddressForLookup(matchedCitizenRecord.fullAddress)
-                                  : matchedCitizenRecord.fullAddress}
-                              </strong>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={lockingCccd}
-                              onClick={() => void handleConfirmMatchedCitizenIdentity()}
-                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-xs"
-                            >
-                              <ShieldCheck className="w-4 h-4" />
-                              <span>{lockingCccd ? 'Đang xác nhận & khóa...' : 'Xác nhận đúng thông tin & Khóa hồ sơ'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setMatchedCitizenRecord(null);
-                                setCccdLookupStatus('idle');
-                                setCccdLookupMessage(null);
-                                lastLookedUpCccdRef.current = '';
-                                setProfileForm(prev => ({
-                                  ...prev,
-                                  citizenId: '',
-                                  displayName: userProfile?.displayName || '',
-                                  dob: userProfile?.dob || '',
-                                  gender: userProfile?.gender || 'Nam',
-                                  provinceCode: userProfile?.provinceCode || '',
-                                  provinceName: userProfile?.provinceName || '',
-                                  wardCode: userProfile?.wardCode || '',
-                                  wardName: userProfile?.wardName || '',
-                                  address: userProfile?.address || '',
-                                }));
-                              }}
-                              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
-                            >
-                              Nhập CCCD khác
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {cccdLookupStatus === 'not_found' && cccdLookupMessage && !isProfileLocked && (
-                        <div className="mt-2 p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 flex items-start gap-2 text-[11px] text-sky-900 dark:text-sky-200">
-                          <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
-                          <span>{cccdLookupMessage}</span>
-                        </div>
-                      )}
                     </div>
 
                     <div>
@@ -2947,9 +2454,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                         readOnly={isCoreIdentityLocked}
                         disabled={isCoreIdentityLocked}
                         value={
-                          shouldMaskLookupPreview
-                            ? matchedCitizenRecord!.displayName
-                            : shouldMaskLockedProfileFields
+                          shouldMaskLockedProfileFields
                             ? maskNameForLookup(profileForm.displayName)
                             : profileForm.displayName || ''
                         }
@@ -3016,7 +2521,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                           type="date"
                           readOnly={isCoreIdentityLocked}
                           disabled={isCoreIdentityLocked}
-                          value={(shouldMaskLookupPreview ? matchedCitizenRecord!.dob : profileForm.dob) || ''}
+                          value={profileForm.dob || ''}
                           onChange={e => setProfileForm({ ...profileForm, dob: e.target.value })}
                           className="w-full min-h-[44px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-70"
                         />
@@ -3028,14 +2533,14 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                         <select
                           disabled={isCoreIdentityLocked}
                           value={
-                            shouldMaskLookupPreview || shouldMaskLockedProfileFields
+                            shouldMaskLockedProfileFields
                               ? '****'
                               : profileForm.gender || 'Nam'
                           }
                           onChange={e => setProfileForm({ ...profileForm, gender: e.target.value as any })}
                           className="w-full min-h-[44px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-70"
                         >
-                          {(shouldMaskLookupPreview || shouldMaskLockedProfileFields) && (
+                          {shouldMaskLockedProfileFields && (
                             <option value="****">****</option>
                           )}
                           <option value="Nam">Nam</option>
@@ -3075,14 +2580,14 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                         <select
                           disabled={isCoreIdentityLocked}
                           value={
-                            shouldMaskLookupPreview || shouldMaskLockedProfileFields
+                            shouldMaskLockedProfileFields
                               ? '****'
                               : profileForm.provinceCode || ''
                           }
                           onChange={handleProvinceChange}
                           className="w-full min-h-[44px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-70"
                         >
-                          {(shouldMaskLookupPreview || shouldMaskLockedProfileFields) && (
+                          {shouldMaskLockedProfileFields && (
                             <option value="****">****</option>
                           )}
                           <option value="">-- Chọn Tỉnh / Thành phố --</option>
@@ -3100,7 +2605,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                         </label>
                         <select
                           value={
-                            shouldMaskLookupPreview || shouldMaskLockedProfileFields
+                            shouldMaskLockedProfileFields
                               ? '****'
                               : profileForm.wardCode || ''
                           }
@@ -3108,7 +2613,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                           disabled={isCoreIdentityLocked || !profileForm.provinceCode || availableWards.length === 0}
                           className="w-full min-h-[44px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50"
                         >
-                          {(shouldMaskLookupPreview || shouldMaskLockedProfileFields) && (
+                          {shouldMaskLockedProfileFields && (
                             <option value="****">****</option>
                           )}
                           <option value="">
@@ -3138,9 +2643,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                           readOnly={isCoreIdentityLocked}
                           disabled={isCoreIdentityLocked}
                           value={
-                            shouldMaskLookupPreview
-                              ? matchedCitizenRecord!.fullAddress
-                              : shouldMaskLockedProfileFields
+                            shouldMaskLockedProfileFields
                               ? maskAddressForLookup(
                                   [profileForm.address, profileForm.wardName, profileForm.provinceName]
                                     .filter(Boolean)
@@ -3153,7 +2656,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                           className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-70"
                         />
                       </div>
-                      {!shouldMaskLookupPreview && !shouldMaskLockedProfileFields && (profileForm.wardName || profileForm.provinceName) && (
+                      {!shouldMaskLockedProfileFields && (profileForm.wardName || profileForm.provinceName) && (
                         <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mt-1">
                           Địa chỉ đầy đủ:{' '}
                           {[profileForm.address, profileForm.wardName, profileForm.provinceName]
@@ -3246,13 +2749,7 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                           disabled={savingProfile || lockingCccd}
                           className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm shadow-xs transition inline-flex items-center justify-center cursor-pointer disabled:opacity-50 whitespace-nowrap"
                         >
-                          {matchedCitizenRecord && !allowIdentityEditByAdmin && !userProfile?.citizenIdVerified
-                            ? lockingCccd
-                              ? 'Đang xác nhận...'
-                              : 'Xác nhận & Khóa hồ sơ'
-                            : savingProfile
-                            ? 'Đang lưu...'
-                            : 'Lưu định danh'}
+                          {savingProfile ? 'Đang lưu...' : 'Lưu định danh'}
                         </button>
                       )}
                     </div>
@@ -3288,8 +2785,8 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                       <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                         Sao lưu &amp; Khôi phục dữ liệu cá nhân
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 hidden sm:block">
-                        Lưu trữ Định danh Y tế cá nhân, Bảo mật/Xác minh, Khoá định danh, Lịch sử hoạt động &amp; Tuỳ chọn thiết bị ra tệp JSON
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Xuất hoặc khôi phục hồ sơ cá nhân dạng tệp JSON.
                       </p>
                     </div>
                   </div>
@@ -3300,10 +2797,10 @@ export const AccountDeviceView: React.FC<AccountDeviceViewProps> = ({
                     <Info className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <p className="font-semibold text-slate-800 dark:text-slate-200">
-                        Sao lưu trọn vẹn Hồ sơ &amp; Bảo mật (JSON v3.0)
+                        Sao lưu Hồ sơ &amp; Bảo mật (JSON v3.0)
                       </p>
-                      <p className="hidden sm:block">
-                        Tệp sao lưu JSON bao gồm đầy đủ Định danh Y tế cá nhân, Trạng thái xác minh 4 bước &amp; khoá định danh (Email, SĐT, CCCD), cấu hình bảo mật Authenticator 2FA, SMS MFA, Thiết bị tin cậy, Lịch hẹn/Phản ánh/SOS của bạn và các tuỳ chọn thiết bị. Hãy bảo quản tệp ở nơi an toàn.
+                      <p>
+                        Gồm thông tin định danh, xác minh, bảo mật 2FA, thiết bị tin cậy và lịch sử cá nhân.
                       </p>
                     </div>
                   </div>

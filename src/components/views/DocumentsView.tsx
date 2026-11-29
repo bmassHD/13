@@ -1048,8 +1048,8 @@ export const DocumentsView: React.FC = () => {
               <FileText className="w-5 h-5 text-emerald-600 shrink-0" />
               <span>Văn Bản &amp; Biểu Mẫu ({accessibleDocs.length})</span>
             </h2>
-            <p className="hidden sm:block text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Công văn, quyết định và biểu mẫu y tế xem trực tuyến.
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+              Công văn, quyết định và biểu mẫu y tế.
             </p>
           </div>
 

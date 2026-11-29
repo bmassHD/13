@@ -125,7 +125,6 @@ export const emptySystemSettings: SystemSettings = {
   bannerNoticeEnabled: false,
   vaccinationBannerEnabled: true,
   vaccinationBannerNote: '',
-  cccdLookupEnabled: true,
   epidemicMapButtonVisible: true,
   version: 'v3.0.0 (Bản Chính Thức)',
   highlightImages: [],
@@ -290,7 +289,7 @@ export const PORTAL_NAV_GROUP_DEFINITIONS: PortalNavGroupDefinition[] = [
 export const PORTAL_EXTRA_CUSTOMIZABLE_TABS: Array<{ id: string; label: string; hash: string }> = [
   { id: 'admin', label: 'Bảng Quản trị Trạm', hash: '#quan-tri' },
   { id: 'vip_premium', label: 'Xác minh Tài khoản', hash: '#verify' },
-  { id: 'verified_portal', label: 'Site Riêng Verified', hash: '#verified-site' },
+  { id: 'verified_portal', label: 'Xác minh danh tính', hash: '#verified-site' },
   { id: 'account', label: 'Tài khoản & Đăng nhập', hash: '#tai-khoan' },
 ];
 

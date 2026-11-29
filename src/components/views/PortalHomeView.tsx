@@ -144,8 +144,8 @@ export const PortalHomeView: React.FC<PortalHomeViewProps> = ({
                       {isConfigured ? settings.stationName : 'TRẠM Y TẾ XÃ / PHƯỜNG'}
                     </h1>
 
-                    <p className="hidden sm:block text-sm text-emerald-100/90 leading-relaxed line-clamp-2 max-w-xl">
-                      {settings.subTitle || 'Cổng thông tin điện tử & chăm sóc sức khỏe nhân dân cơ sở.'}
+                    <p className="text-xs sm:text-sm text-emerald-100/90 leading-relaxed line-clamp-2 max-w-xl">
+                      {settings.subTitle || 'Cổng thông tin & chăm sóc sức khỏe nhân dân.'}
                     </p>
                   </div>
                 </div>
@@ -278,8 +278,8 @@ export const PortalHomeView: React.FC<PortalHomeViewProps> = ({
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug truncate">
                     Chức Năng &amp; Nhiệm Vụ
                   </h2>
-                  <p className="hidden sm:block text-sm text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                    Phạm vi chuyên môn y tế cơ sở Bộ Y tế
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    Phạm vi chuyên môn y tế cơ sở
                   </p>
                 </div>
               </div>
@@ -339,7 +339,7 @@ export const PortalHomeView: React.FC<PortalHomeViewProps> = ({
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug truncate">
                     Bản Đồ Điểm Y Tế &amp; GPS
                   </h2>
-                  <p className="hidden sm:block text-sm text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                     Chỉ đường đến {settings.mapLocations?.length || 1} cơ sở y tế
                   </p>
                 </div>

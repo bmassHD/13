@@ -400,8 +400,8 @@ export const NewsView: React.FC<NewsViewProps> = ({
               <Newspaper className="w-5 h-5 text-emerald-600 shrink-0" />
               <span>Bảng Tin Sức Khỏe</span>
             </h2>
-            <p className="hidden sm:block text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Tin y tế Sức Khỏe &amp; Đời Sống và thông tin từ Trạm Y tế.
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+              Tin y tế &amp; hoạt động Trạm Y tế.
             </p>
           </div>
 

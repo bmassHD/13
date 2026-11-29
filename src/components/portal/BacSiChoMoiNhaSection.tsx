@@ -91,9 +91,9 @@ export const BacSiChoMoiNhaSection: React.FC<BacSiChoMoiNhaProps> = ({
               <span className="text-emerald-300">&ldquo;Bác Sĩ Cho Mọi Nhà&rdquo;</span>
             </h2>
 
-            <p className="text-sm sm:text-base text-emerald-100/85 leading-relaxed max-w-xl mx-auto lg:mx-0">
+            <p className="text-xs sm:text-sm text-emerald-100/85 leading-relaxed max-w-xl mx-auto lg:mx-0">
               {guideText?.trim() ||
-                `${stationName} triển khai tư vấn khám chữa bệnh trực tuyến qua ứng dụng của Bộ Y tế — không cần xếp hàng bốc số.`}
+                `${stationName} hỗ trợ khám tư vấn từ xa qua ứng dụng Bộ Y tế.`}
             </p>
 
             {/* Key Advantages */}
@@ -233,7 +233,7 @@ export const BacSiChoMoiNhaSection: React.FC<BacSiChoMoiNhaProps> = ({
                 Quét Mã QR Để Tải Ứng Dụng Trên Điện Thoại
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Nếu bạn đang xem trên máy tính, hãy mở camera điện thoại hoặc Zalo để quét mã QR tương ứng bên dưới.
+                Mở camera điện thoại hoặc Zalo để quét mã tải ứng dụng.
               </p>
             </div>
           </div>

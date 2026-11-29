@@ -1,11 +1,12 @@
 {
-  "projectId": "gen-lang-client-0693116700",
-  "appId": "1:644919652017:web:71a33d1a51c3fade89fc90",
-  "apiKey": "AIzaSyAdLJDkTeVAlq0qxZC8dERnzR5IetWmWVk",
-  "authDomain": "gen-lang-client-0693116700.firebaseapp.com",
-  "storageBucket": "gen-lang-client-0693116700.firebasestorage.app",
-  "messagingSenderId": "644919652017",
+  "projectId": "emerald-router-fv0ns",
+  "appId": "1:479007608522:web:f0787a6187bbc9acfeae33",
+  "apiKey": "AIzaSyAIhikP2WToiATKsNUgefrms0ieRii86Qw",
+  "authDomain": "emerald-router-fv0ns.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-5rm19-0b4b93cc-72a4-4800-9190-9cf03b3c585c",
+  "storageBucket": "emerald-router-fv0ns.firebasestorage.app",
+  "messagingSenderId": "479007608522",
   "measurementId": "",
-  "oAuthClientId": "644919652017-lbtifjqij0rlrphd0dr3jodbj4rodkad.apps.googleusercontent.com",
+  "oAuthClientId": "479007608522-m0r75ln8n94spat8ru97uhi00ni5nl6o.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

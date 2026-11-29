@@ -233,7 +233,7 @@ export function getAccountSecuritySyncItems(
     },
     {
       key: 'paid_verify',
-      title: 'Gói Verify Tài Khoản',
+      title: 'Xác minh Tài Khoản',
       subtitle: prog.paidVerified
         ? `Đã kích hoạt${profile?.vipOrderCode ? ` · Mã ${profile.vipOrderCode}` : ''}${
             profile?.vipExpiresAt
@@ -242,7 +242,7 @@ export function getAccountSecuritySyncItems(
           }`
         : 'Mua gói Verify qua SePay để đủ điều kiện Đã xác minh',
       done: prog.paidVerified,
-      statusLabel: prog.paidVerified ? 'Đã mua gói Verify' : 'Chưa mua',
+      statusLabel: prog.paidVerified ? 'Đã xác minh' : 'Chưa xác minh',
       tone: prog.paidVerified ? 'sky' : 'slate',
       isPillar: true,
     },

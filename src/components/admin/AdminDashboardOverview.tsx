@@ -101,8 +101,8 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
             Admin Dashboard Tổng Quan
           </h1>
-          <p className="text-sm text-emerald-100 max-w-2xl">
-            Tổng hợp toàn bộ chỉ số hoạt động, nhân sự, phản ánh công dân, lịch công tác và trạng thái bảo mật của Cổng thông tin điện tử.
+          <p className="text-xs sm:text-sm text-emerald-100 max-w-2xl">
+            Thống kê nhân sự, phản ánh, lịch công tác và trạng thái hệ thống.
           </p>
         </div>
         <div className="flex items-center gap-2 bg-white/10 backdrop-blur-md px-4 py-3 rounded-2xl border border-white/20 text-xs">

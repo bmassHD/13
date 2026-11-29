@@ -1776,11 +1776,12 @@ export const NearbyFacilitiesManager: React.FC<NearbyFacilitiesManagerProps> = (
             </div>
 
             <div className="p-4 sm:p-6 overflow-auto flex-1">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 uppercase">
                     <th className="py-2 pr-3">#</th>
                     <th className="py-2 pr-3">Tên cơ sở / Đơn vị</th>
+                    <th className="py-2 pr-3">Địa chỉ</th>
                     <th className="py-2 pr-3">Loại hình</th>
                     <th className="py-2 pr-3">SĐT</th>
                     <th className="py-2 pr-3">Tọa độ GPS</th>
@@ -1793,9 +1794,11 @@ export const NearbyFacilitiesManager: React.FC<NearbyFacilitiesManagerProps> = (
                     return (
                       <tr key={row.rowNum} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-2 pr-3 tabular-nums text-slate-400">{row.rowNum}</td>
-                        <td className="py-2 pr-3">
-                          <div className="font-bold text-slate-900 dark:text-white">{row.name}</div>
-                          <div className="text-[11px] text-slate-500 truncate max-w-xs">{row.address}</div>
+                        <td className="py-2 pr-3 font-bold text-slate-900 dark:text-white max-w-[220px] truncate" title={row.name}>
+                          {row.name}
+                        </td>
+                        <td className="py-2 pr-3 text-[11px] text-slate-500 truncate max-w-xs" title={row.address || ''}>
+                          {row.address || '—'}
                         </td>
                         <td className="py-2 pr-3 whitespace-nowrap">
                           {FACILITY_TYPE_LABELS[row.facilityType]}

@@ -434,7 +434,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
             )}
 
             {isAdmin && (
-              <div className="hidden lg:flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleDownloadSampleExcel}
@@ -480,8 +480,8 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Chưa thiết lập Sơ đồ tổ chức chi tiết
               </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
-                Quản trị viên có thể khởi tạo sơ đồ mẫu hoặc tự nhập Giám đốc, Phó Giám đốc, các Khoa/Phòng, Trưởng/Phó khoa và danh sách nhân viên kèm chức danh chuyên môn.
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+                Khởi tạo sơ đồ mẫu hoặc tự nhập danh sách lãnh đạo, khoa/phòng và nhân sự.
               </p>
             </div>
             {isAdmin && (

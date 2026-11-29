@@ -502,9 +502,9 @@ export const BusinessTripView: React.FC<BusinessTripViewProps> = ({
             <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
               {tripConfig?.sectionTitle?.trim() || 'Lịch Công Tác Cán Bộ Y Tế'}
             </h1>
-            <p className="text-sm text-emerald-100 max-w-2xl">
+            <p className="text-xs sm:text-sm text-emerald-100 max-w-2xl">
               {tripConfig?.sectionSubtitle?.trim() ||
-                'Cập nhật danh sách cán bộ, nhân viên y tế đang và sắp tham gia công tác bên ngoài đơn vị, đảm bảo nắm bắt thông tin điều hành 24/7.'}
+                'Danh sách cán bộ y tế đang và sắp đi công tác.'}
             </p>
           </div>
           {isAdmin && (

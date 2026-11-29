@@ -1218,14 +1218,15 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
           ) : displayMode === 'table' ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs sm:text-[13px]">
+                <table className="w-full text-left border-collapse text-xs sm:text-[13px] whitespace-nowrap">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       <th className="py-3 px-4 w-14 text-right">STT</th>
                       <th className="py-3 px-4">Họ và tên</th>
                       <th className="py-3 px-4 whitespace-nowrap">CCCD</th>
                       <th className="py-3 px-4">Đơn vị / Khoa phòng</th>
-                      <th className="py-3 px-4">Vai trò &amp; Chức vụ</th>
+                      <th className="py-3 px-4">Vai trò</th>
+                      <th className="py-3 px-4">Chức vụ</th>
                       <th className="py-3 px-4">Chức danh chuyên môn</th>
                       <th className="py-3 px-4 whitespace-nowrap">Điện thoại</th>
                       <th className="py-3 px-4">Ghi chú</th>
@@ -1236,6 +1237,9 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
                     {filteredPersonnel.map((row, idx) => {
                       const visibleCccd = formatVisibleCccd(row.member.cccd);
                       const manualNote = row.member.notes?.trim() || '';
+                      const hasDistinctPosition =
+                        row.member.position &&
+                        row.member.position.trim().toLowerCase() !== row.roleLabel.trim().toLowerCase();
 
                       return (
                         <tr
@@ -1254,17 +1258,11 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
                           <td className="py-3 px-4 font-semibold text-slate-700 dark:text-slate-200">
                             {row.unitName}
                           </td>
-                          <td className="py-3 px-4">
-                            <div className={`font-bold ${ROLE_TEXT_COLORS[row.roleKey]}`}>
-                              {row.roleLabel}
-                            </div>
-                            {row.member.position &&
-                              row.member.position.trim().toLowerCase() !==
-                                row.roleLabel.trim().toLowerCase() && (
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  {row.member.position}
-                                </div>
-                              )}
+                          <td className={`py-3 px-4 font-bold ${ROLE_TEXT_COLORS[row.roleKey]}`}>
+                            {row.roleLabel}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
+                            {hasDistinctPosition ? row.member.position : <span className="text-slate-400">—</span>}
                           </td>
                           <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                             {row.member.professionalTitle || '—'}
@@ -1282,7 +1280,7 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
                               <span className="text-slate-400">—</span>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-xs">
+                          <td className="py-3 px-4 text-xs max-w-[200px] truncate" title={manualNote}>
                             {manualNote ? (
                               <span className="text-slate-600 dark:text-slate-300">{manualNote}</span>
                             ) : (
@@ -1371,53 +1369,52 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
                         return (
                           <div
                             key={`${row.unitId}_${row.roleKey}_${row.id}_${idx}`}
-                            className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                            className="px-5 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
                           >
-                            <div className="space-y-0.5 min-w-0">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                <span className="text-xs font-mono tabular-nums text-slate-400 w-5">
-                                  {idx + 1}.
-                                </span>
-                                <span className="text-sm font-bold text-slate-900 dark:text-white">
-                                  {row.member.fullName}
-                                </span>
-                                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-                                <span className={`text-xs font-bold ${ROLE_TEXT_COLORS[row.roleKey]}`}>
-                                  {row.member.position || row.roleLabel}
-                                </span>
-                              </div>
-                              <div className="pl-7 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                {visibleCccd && (
-                                  <>
-                                    <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                                      CCCD: {visibleCccd}
-                                    </span>
-                                    <span aria-hidden="true">·</span>
-                                  </>
-                                )}
-                                <span>{row.member.professionalTitle || 'Chưa cập nhật chức danh chuyên môn'}</span>
-                                {row.member.phone && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <a
-                                      href={`tel:${row.member.phone}`}
-                                      className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400 hover:underline font-semibold"
-                                    >
-                                      {row.member.phone}
-                                    </a>
-                                  </>
-                                )}
-                                {manualNote && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{manualNote}</span>
-                                  </>
-                                )}
-                              </div>
+                            <div className="flex items-center gap-2 min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-xs">
+                              <span className="font-mono tabular-nums text-slate-400 shrink-0">
+                                {idx + 1}.
+                              </span>
+                              <span className="text-sm font-bold text-slate-900 dark:text-white shrink-0">
+                                {row.member.fullName}
+                              </span>
+                              <span className="text-slate-300 dark:text-slate-700 shrink-0" aria-hidden="true">·</span>
+                              <span className={`font-bold shrink-0 ${ROLE_TEXT_COLORS[row.roleKey]}`}>
+                                {row.member.position || row.roleLabel}
+                              </span>
+                              {visibleCccd && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-700 shrink-0" aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300 shrink-0">
+                                    CCCD: {visibleCccd}
+                                  </span>
+                                </>
+                              )}
+                              <span className="text-slate-300 dark:text-slate-700 shrink-0" aria-hidden="true">·</span>
+                              <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                                {row.member.professionalTitle || 'Chưa cập nhật chức danh chuyên môn'}
+                              </span>
+                              {row.member.phone && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-700 shrink-0" aria-hidden="true">·</span>
+                                  <a
+                                    href={`tel:${row.member.phone}`}
+                                    className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400 hover:underline font-semibold shrink-0"
+                                  >
+                                    {row.member.phone}
+                                  </a>
+                                </>
+                              )}
+                              {manualNote && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-700 shrink-0" aria-hidden="true">·</span>
+                                  <span className="text-slate-500 dark:text-slate-400 shrink-0">{manualNote}</span>
+                                </>
+                              )}
                             </div>
 
                             {isAdmin && (
-                              <div className="flex items-center gap-1 pl-7 sm:pl-0 shrink-0">
+                              <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
                                 <button
                                   type="button"
                                   onClick={() => openEditMemberModal(row)}
@@ -1519,11 +1516,12 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
           ) : (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs sm:text-[13px]">
+                <table className="w-full text-left border-collapse text-xs sm:text-[13px] whitespace-nowrap">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       <th className="py-3 px-4 w-20">STT</th>
-                      <th className="py-3 px-4">Tên Khoa / Phòng &amp; Chức năng</th>
+                      <th className="py-3 px-4">Tên Khoa / Phòng</th>
+                      <th className="py-3 px-4">Chức năng / Mô tả</th>
                       <th className="py-3 px-4">Trưởng khoa / phòng</th>
                       <th className="py-3 px-4">Phó khoa / phòng</th>
                       <th className="py-3 px-4 text-right whitespace-nowrap">Nhân viên</th>
@@ -1588,13 +1586,13 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
                       return (
                         <React.Fragment key={dept.id}>
                           <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                            <td className="py-3.5 px-4 align-top">
-                              <div className="flex items-center gap-1.5">
+                            <td className="py-3.5 px-4 align-middle">
+                              <div className="inline-flex items-center gap-1.5">
                                 <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                                   #{index + 1}
                                 </span>
                                 {isAdmin && !searchTerm.trim() && (
-                                  <div className="inline-flex flex-col">
+                                  <div className="inline-flex items-center gap-0.5">
                                     <button
                                       type="button"
                                       disabled={saving || index === 0}
@@ -1620,53 +1618,46 @@ export const PersonnelDirectoryView: React.FC<PersonnelDirectoryViewProps> = ({
                               </div>
                             </td>
 
-                            <td className="py-3.5 px-4 align-top">
-                              <div className="font-bold text-slate-900 dark:text-white">
-                                {dept.name}
-                              </div>
-                              {dept.description && (
-                                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-md">
-                                  {dept.description}
-                                </div>
-                              )}
+                            <td className="py-3.5 px-4 align-middle font-bold text-slate-900 dark:text-white">
+                              {dept.name}
                             </td>
 
-                            <td className="py-3.5 px-4 align-top">
+                            <td className="py-3.5 px-4 align-middle text-xs text-slate-500 dark:text-slate-400 max-w-xs truncate" title={dept.description || ''}>
+                              {dept.description || '—'}
+                            </td>
+
+                            <td className="py-3.5 px-4 align-middle">
                               {dept.head?.fullName?.trim() ? (
-                                <div>
-                                  <div className="font-semibold text-slate-900 dark:text-white">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="font-semibold text-slate-900 dark:text-white">
                                     {dept.head.fullName}
-                                  </div>
+                                  </span>
                                   {dept.head.professionalTitle && (
-                                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                      {dept.head.professionalTitle}
-                                    </div>
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      ({dept.head.professionalTitle})
+                                    </span>
                                   )}
-                                </div>
+                                </span>
                               ) : (
                                 <span className="text-slate-400">Chưa bổ nhiệm</span>
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 align-top">
+                            <td className="py-3.5 px-4 align-middle">
                               {deputiesList.length > 0 ? (
-                                <div className="space-y-0.5">
-                                  {deputiesList.map(dep => (
-                                    <div key={dep.id} className="text-slate-700 dark:text-slate-300 font-medium">
-                                      {dep.fullName}
-                                    </div>
-                                  ))}
-                                </div>
+                                <span className="text-slate-700 dark:text-slate-300 font-medium">
+                                  {deputiesList.map(dep => dep.fullName).filter(Boolean).join(', ')}
+                                </span>
                               ) : (
                                 <span className="text-slate-400">—</span>
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 align-top text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                            <td className="py-3.5 px-4 align-middle text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                               {staffList.length}
                             </td>
 
-                            <td className="py-3.5 px-4 align-top text-right font-mono font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+                            <td className="py-3.5 px-4 align-middle text-right font-mono font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
                               {totalCount}
                             </td>
 

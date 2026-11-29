@@ -134,8 +134,8 @@ export const EventsView: React.FC<EventsViewProps> = ({
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Sự Kiện &amp; Ngày Lễ {isConfigured ? `· ${settings.stationName}` : ''}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              Theo dõi các sự kiện, ngày kỷ niệm ngành Y tế và hoạt động cộng đồng.
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+              Sự kiện, ngày kỷ niệm ngành Y tế và hoạt động cộng đồng.
             </p>
           </div>
         </div>

@@ -1104,13 +1104,12 @@ export interface SystemSettings {
   lastAutoGithubBackupAttemptDay?: string;
   lastAutoGithubBackupStatus?: 'success' | 'failed';
   lastAutoGithubBackupError?: string;
-  migrationReconciliationActive?: boolean;
-  migrationBannerNote?: string;
   businessTripConfig?: BusinessTripConfig;
-  cccdLookupEnabled?: boolean;
   epidemicMapButtonVisible?: boolean; // Admin bật/tắt nút "Xem bản đồ dịch bệnh" cho tất cả đối tượng
   sepayConfig?: SepayPublicConfig;
   gmailNotificationSettings?: GmailNotificationSettings;
+  migrationReconciliationActive?: boolean;
+  migrationBannerNote?: string;
   updatedAt?: string;
 }
 

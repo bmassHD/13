@@ -2085,18 +2085,6 @@ Hãy trích xuất các thông tin văn bản y tế hành chính dưới dạng
     }
   });
 
-  // Lookup citizen profile from src/data/data.json by CCCD/ĐDCN
-  app.all('/api/citizen-lookup', async (req, res) => {
-    try {
-      const { default: citizenLookupHandler } = await import('./api/citizen-lookup');
-      return citizenLookupHandler(req, res);
-    } catch (err: any) {
-      return res.status(500).json({
-        found: false,
-        error: err?.message || 'Lỗi tra cứu cơ sở dữ liệu CCCD',
-      });
-    }
-  });
 
   // Extract app icon/logo & title from target URL HTML for Admin App Launcher setup
   app.all('/api/app-metadata', async (req, res) => {

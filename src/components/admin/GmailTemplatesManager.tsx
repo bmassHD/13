@@ -97,7 +97,7 @@ export const GmailTemplatesManager: React.FC = () => {
       uid: currentUser?.uid || 'uid_demo_001',
       orderCode: 'TYT889911',
       amount: '50.000 đ',
-      packageName: 'Xác Minh Tài Khoản Chính Thức (Verified)',
+      packageName: 'Đã xác minh',
       voucherCode: 'UUDAI20',
       description: 'Đơn hàng thanh toán mẫu qua SePay VietQR',
       method: 'Google OAuth / Email',

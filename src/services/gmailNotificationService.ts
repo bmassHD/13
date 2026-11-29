@@ -35,7 +35,7 @@ export function buildDefaultGmailTemplates(): Record<GmailNotificationEventId, G
       subject: '[Verified] Chúc mừng {{userName}} đã xác minh tài khoản thành công',
       htmlBody: `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:640px;margin:0 auto;background:#f8fafc;padding:24px;border-radius:16px;border:1px solid #e2e8f0">
   <div style="background:linear-gradient(135deg,#0284c7,#10b981);color:#ffffff;padding:20px 24px;border-radius:12px">
-    <h2 style="margin:0;font-size:20px">Xác Minh Tài Khoản Chính Thức (Verified)</h2>
+    <h2 style="margin:0;font-size:20px">Đã xác minh</h2>
     <p style="margin:6px 0 0;font-size:13px;opacity:.9">{{stationName}}</p>
   </div>
   <div style="background:#ffffff;padding:20px 24px;border-radius:12px;margin-top:16px;border:1px solid #e2e8f0;color:#1e293b;font-size:14px;line-height:1.6">
@@ -153,7 +153,7 @@ export const DEFAULT_GMAIL_NOTIFICATION_SETTINGS: GmailNotificationSettings = {
   enabled: true,
   autoSendOnUserEvents: true,
   supportEmail: DEFAULT_SUPPORT_EMAIL,
-  senderName: 'Trạm Y Tế Cơ Sở SLHD',
+  senderName: 'Trạm Y Tế phường',
   templates: buildDefaultGmailTemplates(),
 };
 

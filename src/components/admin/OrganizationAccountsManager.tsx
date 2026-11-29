@@ -539,13 +539,16 @@ export const OrganizationAccountsManager: React.FC<OrganizationAccountsManagerPr
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-xs whitespace-nowrap">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px] tracking-wider">
                 <tr>
                   <th className="py-3 px-4">Tổ chức / Doanh nghiệp</th>
+                  <th className="py-3 px-4">Email</th>
+                  <th className="py-3 px-4">Địa chỉ</th>
                   <th className="py-3 px-4">Loại hình</th>
                   <th className="py-3 px-4">Mã số thuế</th>
-                  <th className="py-3 px-4">Giấy phép &amp; Đại diện</th>
+                  <th className="py-3 px-4">Giấy phép</th>
+                  <th className="py-3 px-4">Đại diện</th>
                   <th className="py-3 px-4">Liên hệ</th>
                   <th className="py-3 px-4 text-center">Trạng thái</th>
                   <th className="py-3 px-4 text-right">Thao tác</th>
@@ -559,22 +562,26 @@ export const OrganizationAccountsManager: React.FC<OrganizationAccountsManagerPr
                       key={org.uid}
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition"
                     >
-                      <td className="py-3.5 px-4">
-                        <div className="space-y-0.5 max-w-xs">
-                          <span className="font-extrabold text-slate-900 dark:text-white block truncate">
-                            {org.organizationName || org.displayName}
+                      <td className="py-3.5 px-4 font-extrabold text-slate-900 dark:text-white max-w-[220px] truncate" title={org.organizationName || org.displayName}>
+                        {org.organizationName || org.displayName}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-[11px] text-slate-500 font-mono">
+                        <span className="inline-flex items-center gap-1">
+                          <Mail className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span>{org.email}</span>
+                        </span>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-[11px] text-slate-500 dark:text-slate-400 max-w-[220px] truncate" title={org.organizationAddress || ''}>
+                        {org.organizationAddress ? (
+                          <span className="inline-flex items-center gap-1 truncate">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{org.organizationAddress}</span>
                           </span>
-                          <span className="text-[11px] text-slate-500 font-mono flex items-center gap-1 truncate">
-                            <Mail className="w-3 h-3 text-slate-400 shrink-0" />
-                            {org.email}
-                          </span>
-                          {org.organizationAddress && (
-                            <span className="text-[10px] text-slate-400 flex items-center gap-1 truncate">
-                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                              {org.organizationAddress}
-                            </span>
-                          )}
-                        </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
@@ -585,36 +592,25 @@ export const OrganizationAccountsManager: React.FC<OrganizationAccountsManagerPr
                         {org.taxCode || '—'}
                       </td>
 
-                      <td className="py-3.5 px-4">
-                        <div className="space-y-0.5 max-w-[200px]">
-                          {org.businessLicenseNumber ? (
-                            <span className="font-mono text-[11px] font-bold text-teal-700 dark:text-teal-400 block truncate">
-                              GP: {org.businessLicenseNumber}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 text-[11px] block">—</span>
-                          )}
-                          {org.legalRepresentative && (
-                            <span className="text-[11px] text-slate-600 dark:text-slate-300 block truncate">
-                              ĐD: {org.legalRepresentative}
-                            </span>
-                          )}
-                        </div>
+                      <td className="py-3.5 px-4 font-mono text-[11px] font-bold text-teal-700 dark:text-teal-400">
+                        {org.businessLicenseNumber || <span className="text-slate-400 font-normal">—</span>}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-[11px] text-slate-600 dark:text-slate-300 max-w-[160px] truncate" title={org.legalRepresentative || ''}>
+                        {org.legalRepresentative || <span className="text-slate-400">—</span>}
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <div className="space-y-0.5">
-                          {org.organizationPhone || org.phoneNumber ? (
-                            <a
-                              href={`tel:${org.organizationPhone || org.phoneNumber}`}
-                              className="font-mono font-bold text-slate-700 dark:text-slate-200 hover:text-teal-600 block tabular-nums"
-                            >
-                              {org.organizationPhone || org.phoneNumber}
-                            </a>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </div>
+                        {org.organizationPhone || org.phoneNumber ? (
+                          <a
+                            href={`tel:${org.organizationPhone || org.phoneNumber}`}
+                            className="font-mono font-bold text-slate-700 dark:text-slate-200 hover:text-teal-600 tabular-nums"
+                          >
+                            {org.organizationPhone || org.phoneNumber}
+                          </a>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">

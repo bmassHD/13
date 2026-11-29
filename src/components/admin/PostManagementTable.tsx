@@ -409,7 +409,7 @@ export const PostManagementTable: React.FC<PostManagementTableProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-left border-collapse whitespace-nowrap">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <th className="py-3.5 pl-4 pr-2 w-10">
@@ -428,11 +428,13 @@ export const PostManagementTable: React.FC<PostManagementTableProps> = ({
                       )}
                     </button>
                   </th>
-                  <th className="py-3.5 px-3 w-36">Thứ tự</th>
-                  <th className="py-3.5 px-3 min-w-[260px]">Tên bài viết</th>
-                  <th className="py-3.5 px-3 w-56">Dạng đăng</th>
-                  <th className="py-3.5 px-3 w-32 hidden md:table-cell">Ngày / Xem</th>
-                  <th className="py-3.5 pl-3 pr-4 w-36 text-right">Thao tác</th>
+                  <th className="py-3.5 px-3">Thứ tự</th>
+                  <th className="py-3.5 px-3">Tên bài viết</th>
+                  <th className="py-3.5 px-3">Danh mục &amp; Tác giả</th>
+                  <th className="py-3.5 px-3">Dạng đăng</th>
+                  <th className="py-3.5 px-3 hidden md:table-cell">Ngày đăng</th>
+                  <th className="py-3.5 px-3 hidden md:table-cell text-right">Lượt xem</th>
+                  <th className="py-3.5 pl-3 pr-4 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
@@ -491,7 +493,7 @@ export const PostManagementTable: React.FC<PostManagementTableProps> = ({
 
                       {/* Sort Order Controls */}
                       <td className="py-3 px-3 align-middle">
-                        <div className="flex items-center gap-1">
+                        <div className="inline-flex items-center gap-1">
                           {canReorderManually && (
                             <span
                               className="p-1 text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing"
@@ -504,7 +506,7 @@ export const PostManagementTable: React.FC<PostManagementTableProps> = ({
                             {displayIndex}
                           </span>
                           {canReorderManually && (
-                            <div className="flex items-center gap-0.5 ml-1">
+                            <div className="inline-flex items-center gap-0.5 ml-1">
                               <button
                                 type="button"
                                 disabled={isFirstVisible || isSavingOrder}
@@ -537,34 +539,37 @@ export const PostManagementTable: React.FC<PostManagementTableProps> = ({
                         </div>
                       </td>
 
-                      {/* Title & Meta */}
-                      <td className="py-3 px-3 align-middle">
-                        <div className="space-y-1 max-w-md">
-                          <button
-                            type="button"
-                            onClick={() => onViewPost(post)}
-                            className="font-bold text-slate-900 dark:text-white hover:text-emerald-600 text-left line-clamp-2 leading-snug cursor-pointer"
-                          >
-                            {post.title}
-                          </button>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                            {post.isPinned && (
-                              <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-semibold">
-                                <Pin className="w-3 h-3" /> Ghim
-                              </span>
-                            )}
-                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                              {POST_CATEGORY_LABELS[post.category] || 'Tin tức Y tế'}
+                      {/* Title */}
+                      <td className="py-3 px-3 align-middle max-w-[280px]">
+                        <button
+                          type="button"
+                          onClick={() => onViewPost(post)}
+                          title={post.title}
+                          className="font-bold text-slate-900 dark:text-white hover:text-emerald-600 text-left truncate block w-full cursor-pointer"
+                        >
+                          {post.title}
+                        </button>
+                      </td>
+
+                      {/* Meta: Pin + Category + Author (single line) */}
+                      <td className="py-3 px-3 align-middle text-[11px] text-slate-400">
+                        <div className="inline-flex items-center gap-1.5">
+                          {post.isPinned && (
+                            <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-semibold">
+                              <Pin className="w-3 h-3 shrink-0" /> Ghim
                             </span>
-                            <span>•</span>
-                            <span className="truncate max-w-[140px]">{post.authorName}</span>
-                          </div>
+                          )}
+                          <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                            {POST_CATEGORY_LABELS[post.category] || 'Tin tức Y tế'}
+                          </span>
+                          <span>•</span>
+                          <span className="truncate max-w-[140px]" title={post.authorName}>{post.authorName}</span>
                         </div>
                       </td>
 
-                      {/* Publish Format (Has Embed or Not) */}
+                      {/* Publish Format (Single line badge + optional link) */}
                       <td className="py-3 px-3 align-middle">
-                        <div className="space-y-1">
+                        <div className="inline-flex items-center gap-2">
                           {formatInfo.embedType === 'facebook' ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-semibold text-[11px]">
                               <Share2 className="w-3 h-3 shrink-0" />
@@ -586,26 +591,30 @@ export const PostManagementTable: React.FC<PostManagementTableProps> = ({
                               href={post.embedUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="flex items-center gap-1 text-[10px] text-slate-400 hover:text-blue-600 truncate max-w-[220px]"
+                              className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-blue-600 truncate max-w-[140px]"
                               title={post.embedUrl}
                             >
-                              <Link2 className="w-2.5 h-2.5 shrink-0" />
+                              <Link2 className="w-3 h-3 shrink-0" />
                               <span className="truncate">{post.embedUrl}</span>
                             </a>
                           )}
                         </div>
                       </td>
 
-                      {/* Published Date & Views */}
-                      <td className="py-3 px-3 align-middle hidden md:table-cell text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                        <div className="flex items-center gap-1">
+                      {/* Published Date */}
+                      <td className="py-3 px-3 align-middle hidden md:table-cell text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        <span className="inline-flex items-center gap-1">
                           <Calendar className="w-3 h-3 shrink-0 text-slate-400" />
                           <span>{post.publishedAt}</span>
-                        </div>
-                        <div className="flex items-center gap-1 mt-0.5">
+                        </span>
+                      </td>
+
+                      {/* Views */}
+                      <td className="py-3 px-3 align-middle hidden md:table-cell text-right text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        <span className="inline-flex items-center justify-end gap-1">
                           <Eye className="w-3 h-3 shrink-0 text-slate-400" />
-                          <span>{post.views || 0} lượt xem</span>
-                        </div>
+                          <span>{post.views || 0}</span>
+                        </span>
                       </td>
 
                       {/* Row Actions: View, Edit, Single Delete */}

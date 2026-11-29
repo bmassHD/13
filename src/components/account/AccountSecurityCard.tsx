@@ -665,7 +665,7 @@ export const AccountSecurityCard: React.FC<AccountSecurityCardProps> = ({
         ? 'text-emerald-700 dark:text-emerald-400'
         : 'text-slate-400 dark:text-slate-500';
     return (
-      <span className={`inline-flex items-center gap-1 text-xs font-semibold shrink-0 ${colorClass}`}>
+      <span className={`inline-flex items-center gap-1 text-xs font-semibold shrink-0 whitespace-nowrap ${colorClass}`}>
         {done && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
         <span>{label || (done ? 'Đã xác minh' : 'Chưa bật')}</span>
       </span>
@@ -1624,13 +1624,19 @@ export const AccountSecurityCard: React.FC<AccountSecurityCardProps> = ({
 
             {/* ITEM 5: GÓI VERIFY TÀI KHOẢN (SEPAY) */}
             <div>
-              <div className="w-full min-h-[56px] px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+              <button
+                type="button"
+                onClick={() =>
+                  setCurrentView?.(itemByKey.paid_verify.done ? 'verified_portal' : 'vip_premium')
+                }
+                className="w-full min-h-[56px] px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer group text-left"
+              >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
                     <BadgeCheck className="w-4.5 h-4.5" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate group-hover:text-sky-600 transition">
                       {itemByKey.paid_verify.title}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -1638,33 +1644,15 @@ export const AccountSecurityCard: React.FC<AccountSecurityCardProps> = ({
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                   <StatusTag
                     done={itemByKey.paid_verify.done}
                     label={itemByKey.paid_verify.statusLabel}
                     tone={itemByKey.paid_verify.tone}
                   />
-                  {setCurrentView && (
-                    itemByKey.paid_verify.done ? (
-                      <button
-                        type="button"
-                        onClick={() => setCurrentView('verified_portal')}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white text-[11px] font-bold cursor-pointer transition whitespace-nowrap"
-                      >
-                        Site Verified
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setCurrentView('vip_premium')}
-                        className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold cursor-pointer transition whitespace-nowrap"
-                      >
-                        Mua Verify
-                      </button>
-                    )
-                  )}
+                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-sky-600 transition-colors shrink-0" />
                 </div>
-              </div>
+              </button>
             </div>
 
             {/* ITEM 6: ĐỊNH DANH CCCD / VNEID */}
@@ -1836,27 +1824,27 @@ export const AccountSecurityCard: React.FC<AccountSecurityCardProps> = ({
                                   )}
                                 </div>
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                  <div className="flex items-center gap-1.5 whitespace-nowrap overflow-hidden">
                                     <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
                                       {dev.deviceName}
                                     </span>
                                     {isCurrent && (
-                                      <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                      <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
                                         (Thiết bị này)
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums truncate">
                                     {dev.platform} · {formatDeviceMethod(dev.verificationMethod)} ·{' '}
                                     {new Date(dev.lastActiveAt).toLocaleDateString('vi-VN')}
                                   </div>
-                                  <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                  <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap">
                                     <StatusTag
                                       done={dev.isTrusted}
                                       label={dev.isTrusted ? 'Đã xác minh' : 'Chưa xác minh'}
                                     />
                                     {(isCurrent || (dev.isSessionActive && dev.activeSessionId === currentSessionId) || dev.isSessionActive) && (
-                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap">
                                         Đang hoạt động
                                       </span>
                                     )}

@@ -1668,16 +1668,16 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
                     {apiTokenTestResult.sampleTransactions.map((tx, idx) => (
                       <div
                         key={`${tx.id}_${idx}`}
-                        className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 text-[11px] whitespace-nowrap overflow-x-auto"
                       >
-                        <div className="font-mono text-slate-700 dark:text-slate-200 truncate max-w-xl">
+                        <div className="font-mono text-slate-700 dark:text-slate-200 truncate min-w-0">
                           #{tx.id} · {tx.bank} · {tx.content || 'Không có nội dung'}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                          <span className="font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
                             {formatVnd(tx.amount)}
                           </span>
-                          <span className="text-slate-400">{tx.date}</span>
+                          <span className="text-slate-400 tabular-nums">{tx.date}</span>
                         </div>
                       </div>
                     ))}
@@ -2550,50 +2550,56 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-xs whitespace-nowrap">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 whitespace-nowrap">
                   <th className="py-2.5 pr-3">Mã đơn</th>
+                  <th className="py-2.5 pr-3">Thời gian tạo</th>
                   <th className="py-2.5 pr-3">Khách hàng / Tổ chức</th>
+                  <th className="py-2.5 pr-3">Email</th>
                   <th className="py-2.5 pr-3">Gói / Nội dung</th>
-                  <th className="py-2.5 pr-3">Số tiền cấu hình</th>
+                  <th className="py-2.5 pr-3">Số tiền</th>
                   <th className="py-2.5 pr-3">Trạng thái</th>
                   <th className="py-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
-               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredOrders.map(order => (
                   <tr key={order.orderCode} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 whitespace-nowrap">
-                    <td className="py-3 pr-3">
-                      <div className="font-mono font-bold text-slate-900 dark:text-white">#{order.orderCode}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {new Date(order.createdAt).toLocaleString('vi-VN')}
-                      </div>
+                    <td className="py-3 pr-3 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                      #{order.orderCode}
                     </td>
-                    <td className="py-3 pr-3">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">{order.userName}</div>
-                      {order.userEmail && <div className="text-[11px] text-slate-500">{order.userEmail}</div>}
+                    <td className="py-3 pr-3 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                      {new Date(order.createdAt).toLocaleString('vi-VN')}
                     </td>
-                    <td className="py-3 pr-3">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">{order.packageName}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {order.durationDays ? `${order.durationDays} ngày Verify` : 'Đơn tùy chỉnh'}
+                    <td className="py-3 pr-3 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                      {order.userName}
+                    </td>
+                    <td className="py-3 pr-3 text-[11px] text-slate-500 whitespace-nowrap">
+                      {order.userEmail || '—'}
+                    </td>
+                    <td className="py-3 pr-3 whitespace-nowrap">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{order.packageName}</span>
+                      <span className="text-[11px] text-slate-500 ml-1.5">
+                        · {order.durationDays ? `${order.durationDays} ngày Verify` : 'Đơn tùy chỉnh'}
                         {order.adminNote ? ` · ${order.adminNote}` : ''}
-                      </div>
+                      </span>
                     </td>
-                    <td className="py-3 pr-3">
-                      <div className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
-                        {formatVnd(order.amountVnd)}
-                      </div>
-                      {order.customAmountConfiguredByAdmin && (
-                        <span className="text-[10px] font-semibold text-sky-600 dark:text-sky-400">
-                          Admin cấu hình riêng
+                    <td className="py-3 pr-3 whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                          {formatVnd(order.amountVnd)}
                         </span>
-                      )}
+                        {order.customAmountConfiguredByAdmin && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 text-[10px] font-semibold text-sky-600 dark:text-sky-400">
+                            Cấu hình riêng
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td className="py-3 pr-3">
+                    <td className="py-3 pr-3 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
                           order.status === 'paid'
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                             : order.status === 'underpaid'
@@ -2754,72 +2760,85 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
             </button>
           </div>
         ) : (
-          <div className="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs">
-            {filteredWebhooks.map(log => (
-              <div
-                key={log.id}
-                className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono font-bold text-slate-900 dark:text-white">
+          <div className="overflow-x-auto max-h-96 rounded-xl border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                  <th className="py-2.5 px-3">Mã GD</th>
+                  <th className="py-2.5 px-3">Số tiền</th>
+                  <th className="py-2.5 px-3">Ngân hàng</th>
+                  <th className="py-2.5 px-3">Mã đơn khớp</th>
+                  <th className="py-2.5 px-3">Nội dung CK</th>
+                  <th className="py-2.5 px-3">Kết quả</th>
+                  <th className="py-2.5 px-3">Thời gian</th>
+                  <th className="py-2.5 px-3 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredWebhooks.map(log => (
+                  <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 whitespace-nowrap">
+                    <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
                       #{log.sepayTransactionId || 'N/A'}
-                    </span>
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    </td>
+                    <td className="py-2.5 px-3 font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap">
                       +{formatVnd(log.transferAmount)}
-                    </span>
-                    <span className="text-slate-500">· {log.gateway}</span>
-                    {log.matchedOrderCode && (
-                      <span className="font-mono px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">
-                        {log.matchedOrderCode}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate max-w-2xl">
-                    Nội dung: {log.content || '—'} {log.referenceCode ? `· Ref: ${log.referenceCode}` : ''}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="text-right">
-                    <span
-                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        log.matchStatus === 'matched_paid'
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      {log.gateway || '—'}
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      {log.matchedOrderCode ? (
+                        <span className="font-mono px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">
+                          {log.matchedOrderCode}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-400 max-w-xs truncate whitespace-nowrap" title={log.content || ''}>
+                      {log.content || '—'} {log.referenceCode ? `· Ref: ${log.referenceCode}` : ''}
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+                          log.matchStatus === 'matched_paid'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : log.matchStatus === 'underpaid'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {log.matchStatus === 'matched_paid'
+                          ? 'Khớp đơn · Đã thanh toán'
                           : log.matchStatus === 'underpaid'
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          ? 'Chuyển thiếu tiền'
                           : log.matchStatus === 'unmatched'
-                          ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
-                          : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {log.matchStatus === 'matched_paid'
-                        ? 'Khớp đơn · Đã thanh toán'
-                        : log.matchStatus === 'underpaid'
-                        ? 'Chuyển thiếu tiền'
-                        : log.matchStatus === 'unmatched'
-                        ? 'Chưa khớp đơn'
-                        : log.matchStatus === 'duplicate_ignored'
-                        ? 'Trùng lặp (Đã bỏ qua)'
-                        : log.matchStatus === 'ignored_out'
-                        ? 'Tiền ra (Bỏ qua)'
-                        : log.matchStatus}
-                    </span>
-                    <div className="text-[10px] text-slate-400 mt-0.5">
+                          ? 'Chưa khớp đơn'
+                          : log.matchStatus === 'duplicate_ignored'
+                          ? 'Trùng lặp (Đã bỏ qua)'
+                          : log.matchStatus === 'ignored_out'
+                          ? 'Tiền ra (Bỏ qua)'
+                          : log.matchStatus}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
                       {new Date(log.receivedAt).toLocaleString('vi-VN')} · {log.authMethod}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={deletingWebhookId === log.id}
-                    onClick={() => setConfirmDeleteTarget({ type: 'webhook', log })}
-                    className="p-2 rounded-lg border border-rose-200 dark:border-rose-800/80 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-60"
-                    title="Xóa bản ghi nhật ký này"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        disabled={deletingWebhookId === log.id}
+                        onClick={() => setConfirmDeleteTarget({ type: 'webhook', log })}
+                        className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800/80 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-60"
+                        title="Xóa bản ghi nhật ký này"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
@@ -2933,7 +2952,7 @@ export const SepayPaymentManager: React.FC<SepayPaymentManagerProps> = ({ users 
                   </div>
                 </div>
 
-                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
                   {filteredTargetUsers.length === 0 ? (
                     <p className="text-center text-slate-400 py-5">Không có tài khoản nào phù hợp bộ lọc.</p>
                   ) : (

@@ -1836,8 +1836,8 @@ export const NearbyFacilitiesView: React.FC<NearbyFacilitiesViewProps> = ({
                       ? 'Chỉnh Sửa & Gửi Duyệt Lại Cơ Sở Y Tế'
                       : 'Yêu Cầu Thêm Cơ Sở Y Tế Lân Cận'}
                   </h2>
-                  <p className="text-[11px] text-emerald-100 leading-tight hidden sm:block">
-                    Bắt buộc nhập đầy đủ thông tin (*) · Admin kiểm tra và phê duyệt trước khi hiển thị công khai.
+                  <p className="text-[11px] text-emerald-100 leading-tight">
+                    Nhập đủ thông tin (*) · Admin duyệt trước khi công khai.
                   </p>
                 </div>
               </div>

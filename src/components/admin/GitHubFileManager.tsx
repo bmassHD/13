@@ -386,7 +386,7 @@ export const GitHubFileManager: React.FC<GitHubFileManagerProps> = ({
 
         {/* Files Table */}
         <div className="overflow-x-auto rounded-xl border border-slate-100 dark:border-slate-800">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-left border-collapse whitespace-nowrap">
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-4">Tên tệp</th>
@@ -410,11 +410,13 @@ export const GitHubFileManager: React.FC<GitHubFileManagerProps> = ({
               ) : (
                 files.map((file, idx) => (
                   <tr key={file.path || `${file.id}_${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
-                    <td className="py-3 px-4 font-medium text-slate-900 dark:text-white flex items-center gap-2.5">
-                      {getFileIcon(file.type)}
-                      <span className="truncate max-w-xs" title={file.name}>
-                        {file.name}
-                      </span>
+                    <td className="py-3 px-4 font-medium text-slate-900 dark:text-white">
+                      <div className="inline-flex items-center gap-2.5">
+                        {getFileIcon(file.type)}
+                        <span className="truncate max-w-xs" title={file.name}>
+                          {file.name}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-slate-500 uppercase text-[10px] font-semibold">
                       {file.type}

@@ -4277,10 +4277,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       } catch (err: any) {
         const msg = String(err?.message || '');
-        if (msg.includes('hết hạn') || msg.includes('401') || msg.includes('Invalid Credentials')) {
-          gmailAccessTokenRef.current = null;
-          setIsGmailConnected(false);
-        }
         return {
           sent: false,
           recipients: [],
@@ -4323,7 +4319,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               uid: activeUid,
               userName: currentUser?.displayName || userProfile?.displayName || 'Thành viên',
               userEmail: currentUser?.email || userProfile?.email || '',
-              packageName: detail.vipPackageName || 'Xác Minh Tài Khoản Chính Thức (Verified)',
+              packageName: detail.vipPackageName || 'Đã xác minh',
               orderCode: detail.vipOrderCode || 'VERIFIED',
               amount: 'Đã xác minh',
             });

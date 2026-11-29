@@ -535,9 +535,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
   // Maintenance & Sidebar Tab Visibility state
   const [maintenanceMode, setMaintenanceMode] = useState<boolean>(!!settings.maintenanceMode);
-  const [cccdLookupEnabled, setCccdLookupEnabled] = useState<boolean>(
-    settings.cccdLookupEnabled !== false
-  );
   const [epidemicMapButtonVisible, setEpidemicMapButtonVisible] = useState<boolean>(
     settings.epidemicMapButtonVisible !== false
   );
@@ -779,7 +776,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     setSoftTeamHours(settings.softwareTeamContact?.supportHours || '');
     setSoftTeamNote(settings.softwareTeamContact?.note || '');
     setMaintenanceMode(!!settings.maintenanceMode);
-    setCccdLookupEnabled(settings.cccdLookupEnabled !== false);
     setEpidemicMapButtonVisible(settings.epidemicMapButtonVisible !== false);
     if (settings.maintenanceMessage) {
       setMaintenanceMessage(settings.maintenanceMessage);
@@ -2266,37 +2262,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
-  const handleToggleCccdLookupImmediate = async (nextValue: boolean) => {
-    const prevValue = cccdLookupEnabled;
-    setCccdLookupEnabled(nextValue);
-    try {
-      await updateSystemSettings({
-        cccdLookupEnabled: nextValue,
-        updatedAt: new Date().toISOString(),
-      });
-      await logAuditEvent(
-        nextValue
-          ? 'Bật Tra cứu CCCD tự động (Kho dữ liệu dân cư)'
-          : 'Tắt Tra cứu CCCD tự động (Chế độ nhập thủ công bảo mật)',
-        'Bảo mật & Hệ thống',
-        `Tra cứu CCCD: ${nextValue ? 'BẬT' : 'TẮT (Điền thủ công, khóa tự động quét)'}`,
-        {
-          uid: currentUser?.uid || 'admin',
-          name: userProfile?.displayName || 'Admin',
-        }
-      );
-      showToast(
-        nextValue ? 'success' : 'warning',
-        nextValue
-          ? 'Đã BẬT tính năng Tra cứu CCCD'
-          : 'Đã TẮT Tra cứu CCCD — Chuyển sang điền thủ công bảo mật'
-      );
-      onRefreshData();
-    } catch (err: any) {
-      setCccdLookupEnabled(prevValue);
-      showToast('error', 'Cập nhật cấu hình Tra cứu CCCD thất bại', err?.message);
-    }
-  };
 
   const handleToggleEpidemicMapButtonImmediate = async (nextValue: boolean) => {
     const prevValue = epidemicMapButtonVisible;
@@ -6234,60 +6199,62 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
-                  <th className="py-3 px-4">Tên liên kết / Cổng</th>
-                  <th className="py-3 px-3">Địa chỉ URL</th>
-                  <th className="py-3 px-3">Mô tả tóm tắt</th>
-                  <th className="py-3 px-3">Nhãn / Badge</th>
-                  <th className="py-3 px-4 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {quickLinksList.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-slate-400 text-xs">
-                      Chưa có liên kết nhanh tùy chỉnh. Đang hiển thị danh sách mặc định của Bộ Y tế.
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
+                    <th className="py-3 px-4">Tên liên kết / Cổng</th>
+                    <th className="py-3 px-3">Địa chỉ URL</th>
+                    <th className="py-3 px-3">Mô tả tóm tắt</th>
+                    <th className="py-3 px-3">Nhãn / Badge</th>
+                    <th className="py-3 px-4 text-right">Thao tác</th>
                   </tr>
-                ) : (
-                  quickLinksList.map(link => (
-                    <tr key={link.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-4 font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                        <span>{link.title}</span>
-                      </td>
-                      <td className="py-3 px-3 font-mono text-[11px] text-emerald-600 max-w-xs truncate">
-                        <a href={link.url} target="_blank" rel="noopener noreferrer" className="hover:underline flex items-center gap-1">
-                          {link.url}
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      </td>
-                      <td className="py-3 px-3 text-slate-500 max-w-xs truncate">{link.description || '—'}</td>
-                      <td className="py-3 px-3">
-                        {link.badge ? (
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                            {link.badge}
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteQuickLink(link.id, link.title)}
-                          className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition"
-                          title="Xóa liên kết này"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {quickLinksList.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-slate-400 text-xs">
+                        Chưa có liên kết nhanh tùy chỉnh. Đang hiển thị danh sách mặc định của Bộ Y tế.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    quickLinksList.map(link => (
+                      <tr key={link.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
+                          <span className="inline-flex items-center gap-2">{link.title}</span>
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11px] text-emerald-600 max-w-xs truncate" title={link.url}>
+                          <a href={link.url} target="_blank" rel="noopener noreferrer" className="hover:underline inline-flex items-center gap-1 max-w-full truncate">
+                            <span className="truncate">{link.url}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        </td>
+                        <td className="py-3 px-3 text-slate-500 max-w-xs truncate" title={link.description || ''}>{link.description || '—'}</td>
+                        <td className="py-3 px-3">
+                          {link.badge ? (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                              {link.badge}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteQuickLink(link.id, link.title)}
+                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                            title="Xóa liên kết này"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Social Links Configuration Card (Facebook, Zalo, TikTok, YouTube) */}
@@ -6923,8 +6890,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                           })()}
                         </td>
 
-                        <td className="py-3 px-3">
-                          <div className="flex flex-col items-start gap-0.5">
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
                             <span
                               className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                                 vProg.isFullyVerified
@@ -8003,10 +7970,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
-                  <table className="w-full text-left border-collapse text-xs">
+                  <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase whitespace-nowrap">
                         <th className="py-2.5 px-3">Người dùng</th>
+                        <th className="py-2.5 px-3">Email</th>
                         <th className="py-2.5 px-3">Trạng thái</th>
                         <th className="py-2.5 px-3">Mục báo sai/thiếu</th>
                         <th className="py-2.5 px-3">Nội dung phản hồi</th>
@@ -8018,11 +7986,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         const isPending = claim.status === 'disputed' || claim.status === 'pending';
                         return (
                           <tr key={claim.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                            <td className="py-2.5 px-3">
-                              <div className="font-bold text-slate-900 dark:text-white">
-                                {claim.displayName || 'Chưa cập nhật'}
-                              </div>
-                              <div className="text-[11px] text-slate-500 font-mono">{claim.email}</div>
+                            <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
+                              {claim.displayName || 'Chưa cập nhật'}
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px] text-slate-500 font-mono">
+                              {claim.email || '—'}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <span
@@ -8045,15 +8013,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                                   : 'Đã xác nhận'}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-2.5 px-3 max-w-[200px] truncate" title={(claim.disputedFields || []).join(', ')}>
                               {(claim.disputedFields || []).length > 0
                                 ? claim.disputedFields!.join(', ')
                                 : '—'}
                             </td>
-                            <td className="py-2.5 px-3 max-w-[260px]">
-                              <p className="line-clamp-2 text-slate-700 dark:text-slate-300">
-                                {claim.userNote || claim.adminNote || '—'}
-                              </p>
+                            <td className="py-2.5 px-3 max-w-[260px] truncate text-slate-700 dark:text-slate-300" title={claim.userNote || claim.adminNote || ''}>
+                              {claim.userNote || claim.adminNote || '—'}
                             </td>
                             <td className="py-2.5 px-3 text-right whitespace-nowrap">
                               <button
@@ -8751,7 +8717,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </div>
 
             <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
                     <th className="py-3 px-4">Mã phản ánh</th>
@@ -8796,13 +8762,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                             {fb.ticketCode}
                           </td>
 
-                          <td className="py-3 px-3 max-w-md">
-                            <p
-                              className="text-slate-700 dark:text-slate-300 line-clamp-2 leading-relaxed"
-                              title={fb.content}
-                            >
-                              {fb.content}
-                            </p>
+                          <td className="py-3 px-3 max-w-md truncate text-slate-700 dark:text-slate-300" title={fb.content}>
+                            {fb.content}
                           </td>
 
                           <td className="py-3 px-3 whitespace-nowrap font-semibold text-slate-800 dark:text-slate-200">
@@ -9186,7 +9147,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                   <th className="py-3 px-4">Thời gian</th>
@@ -9210,7 +9171,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{log.userName}</td>
                       <td className="py-3 px-3 text-emerald-700 dark:text-emerald-400 font-bold">{log.action}</td>
                       <td className="py-3 px-3 text-slate-600 dark:text-slate-300">{log.module}</td>
-                      <td className="py-3 px-4 text-slate-500 truncate max-w-xs">{log.details}</td>
+                      <td className="py-3 px-4 text-slate-500 truncate max-w-xs" title={log.details || ''}>{log.details}</td>
                     </tr>
                   ))
                 )}
@@ -9301,48 +9262,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               </div>
             </div>
 
-            {/* Citizen CCCD Lookup Security Toggle */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/70 space-y-2.5 text-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="font-bold text-sky-950 dark:text-sky-200 text-sm flex items-center gap-2">
-                    <CreditCard className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                    <span>Tra cứu CCCD (Bảo mật dữ liệu dân cư)</span>
-                  </div>
-                  <p className="text-[11px] text-sky-900/80 dark:text-sky-300/80 leading-relaxed">
-                    Khi <strong>Bật</strong>, người dùng nhập 10 hoặc 12 số CCCD sẽ tự động quét/tra cứu đối chiếu từ kho dữ liệu dân cư. Khi <strong>Tắt</strong>, hệ thống khóa hoàn toàn API tra cứu &amp; không tự động quét — người dùng tự điền thông tin thủ công để đảm bảo an toàn bảo mật tệp dữ liệu người dân.
-                  </p>
-                </div>
-
-                <div className="inline-flex items-center gap-2.5 shrink-0 select-none">
-                  <span
-                    className={`text-[11px] font-bold ${
-                      cccdLookupEnabled
-                        ? 'text-emerald-700 dark:text-emerald-300'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  >
-                    {cccdLookupEnabled ? 'Đang bật tra cứu' : 'Đã tắt (Điền thủ công)'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={cccdLookupEnabled}
-                    aria-label="Bật hoặc tắt tính năng tra cứu CCCD từ dữ liệu dân cư"
-                    onClick={() => void handleToggleCccdLookupImmediate(!cccdLookupEnabled)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                      cccdLookupEnabled ? 'bg-emerald-600' : 'bg-rose-600'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                        cccdLookupEnabled ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
-            </div>
 
             {/* Epidemic Map Button Visibility Toggle (For All Users) */}
             <div className="p-4 sm:p-5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-800/70 space-y-2.5 text-xs">
@@ -10677,10 +10596,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               </div>
 
               <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left border-collapse text-xs">
+                <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                       <th className="py-3 px-4">Tên phân hệ (Tab)</th>
+                      <th className="py-3 px-3">Đường dẫn (Hash)</th>
                       <th className="py-3 px-3">Nhóm menu</th>
                       <th className="py-3 px-3 text-center">Hiển thị Sidebar</th>
                       <th className="py-3 px-4 text-center">Bảo trì lẻ phân hệ</th>
@@ -10692,9 +10612,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       const isMaint = !!tabMaintenance[tab.id];
                       return (
                         <tr key={tab.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900 dark:text-white">{tab.label}</div>
-                            <div className="text-[10px] font-mono text-slate-400">{tab.hash}</div>
+                          <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
+                            {tab.label}
+                          </td>
+                          <td className="py-3 px-3 text-[10px] font-mono text-slate-400">
+                            {tab.hash}
                           </td>
                           <td className="py-3 px-3 text-[11px] text-slate-500">{tab.group}</td>
                           <td className="py-3 px-3 text-center">

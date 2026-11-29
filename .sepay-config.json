@@ -14,7 +14,7 @@
   "packages": [
     {
       "id": "account_verify",
-      "name": "Xác Minh Tài Khoản Chính Thức (Verified)",
+      "name": "Đã xác minh",
       "subtitle": "Cấp trạng thái Tick Xanh Verified chính thức cho tài khoản Cá nhân hoặc Doanh nghiệp / Tổ chức",
       "priceVnd": 50000,
       "durationDays": 365,

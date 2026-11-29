@@ -25,6 +25,8 @@ import {
   Webhook,
   X,
 } from 'lucide-react';
+import { onSnapshot, doc, collection, query, where } from 'firebase/firestore';
+import { db } from '../../firebase/config';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import type {
@@ -49,6 +51,7 @@ import { notifyPaymentSuccessAllChannels } from '../../services/systemNotificati
 import { StationLogo } from '../common/StationLogo';
 import { UserAvatar } from '../common/UserAvatar';
 import { VerifiedBlueTick } from '../common/VerifiedBlueTick';
+import { VipBankCard } from '../common/VipBankCard';
 import { VoucherHubPanel } from '../portal/VoucherHubPanel';
 import { SepayCheckoutModal } from '../portal/SepayCheckoutModal';
 
@@ -57,8 +60,7 @@ type VerifiedPortalTab =
   | 'benefits'
   | 'custom_orders'
   | 'vouchers'
-  | 'orders'
-  | 'shortcuts';
+  | 'orders';
 
 interface VerifiedMemberPortalProps {
   settings: SystemSettings;
@@ -231,6 +233,52 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
     setSandboxProcessing(false);
     setSelectedVoucherByOrder({});
     void loadVerifiedData();
+  }, [currentUser?.uid]);
+
+  // Real-time synchronization from Firebase for user profile & payment orders
+  useEffect(() => {
+    const requestUid = currentUser?.uid || '';
+    if (!requestUid) return;
+
+    const userDocRef = doc(db, 'users', requestUid);
+    const unsubUser = onSnapshot(userDocRef, (docSnap) => {
+      if (!docSnap.exists()) return;
+      const data = docSnap.data();
+      const nextVip = Boolean(data.isVip);
+      if (
+        nextVip !== vipStatus.isVip ||
+        data.vipOrderCode !== vipStatus.vipOrderCode ||
+        data.vipExpiresAt !== vipStatus.vipExpiresAt
+      ) {
+        const updatedStatus: VipStatusInfo = {
+          isVip: nextVip,
+          vipTier: data.vipTier,
+          vipPackageName: data.vipPackageName,
+          vipActivatedAt: data.vipActivatedAt,
+          vipExpiresAt: data.vipExpiresAt,
+          vipOrderCode: data.vipOrderCode,
+          source: nextVip ? 'admin' : 'none',
+        };
+        setVipStatus(updatedStatus);
+        window.dispatchEvent(
+          new CustomEvent('tyt-sepay-verified-updated', {
+            detail: { ...updatedStatus, uid: requestUid },
+          })
+        );
+      }
+    }, () => {});
+
+    const ordersQuery = query(collection(db, 'paymentOrders'), where('uid', '==', requestUid));
+    const unsubOrders = onSnapshot(ordersQuery, (snapshot) => {
+      const fetchedOrders = snapshot.docs.map(d => d.data() as PaymentOrder);
+      fetchedOrders.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      setOrders(fetchedOrders);
+    }, () => {});
+
+    return () => {
+      unsubUser();
+      unsubOrders();
+    };
   }, [currentUser?.uid]);
 
   // Live 3-second polling + 1-second countdown while SePay VietQR modal is open on an unpaid order
@@ -523,7 +571,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
       notifyPaymentSuccessMultiChannel(res.order, res.vipStatus);
       showToast(
         'success',
-        'Sandbox thành công (Admin)!',
+        'Sandbox thành công (Admin) lấy lại trạng thái!',
         `Đơn ${res.order.orderCode} đã chuyển sang Hoàn tất.`
       );
     } catch (err: any) {
@@ -557,7 +605,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
     id: 'real_person_verified',
     title: 'Chứng minh là người thật đã được xác minh',
     description:
-      'Huy hiệu Tick Xanh Verified hiển thị công khai cạnh tên tài khoản trên hồ sơ cá nhân, danh bạ và toàn hệ thống, giúp mọi người dễ dàng nhận biết người thật đã xác minh danh tính.',
+      'Hiển thị huy hiệu Tick Xanh Verified công khai cạnh tên tài khoản trên toàn hệ thống.',
     metric: vipStatus.vipOrderCode ? `Mã ${vipStatus.vipOrderCode}` : 'Quyền lợi duy nhất',
     icon: BadgeCheck,
     actionLabel: 'Xem trên Hồ sơ',
@@ -587,52 +635,6 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
       count: unusedClaimedVouchers.length,
     },
     { id: 'orders', label: 'Đối soát SePay', icon: Receipt, count: orders.length },
-    { id: 'shortcuts', label: 'Cổng kết nối', icon: LayoutGrid },
-  ];
-
-  const portalShortcuts = [
-    {
-      id: 'account',
-      title: 'Hồ sơ & Bảo mật Tài khoản',
-      description: 'Quản lý định danh, thiết bị tin cậy và hiển thị huy hiệu Tick Xanh.',
-      icon: UserCheck,
-      view: 'account',
-    },
-    {
-      id: 'bhyt_lookup',
-      title: 'Tra cứu Thẻ BHYT',
-      description: 'Kiểm tra giá trị sử dụng thẻ bảo hiểm y tế và nơi khám chữa bệnh ban đầu.',
-      icon: HeartPulse,
-      view: 'bhyt_lookup',
-    },
-    {
-      id: 'telehealth',
-      title: 'Bác sĩ cho mọi nhà',
-      description: 'Đặt lịch tư vấn sức khỏe trực tuyến và hồ sơ theo dõi từ xa.',
-      icon: Stethoscope,
-      view: 'telehealth',
-    },
-    {
-      id: 'feedback_tracking',
-      title: 'Phản ánh & Kiến nghị',
-      description: 'Gửi góp ý trực tiếp đến Ban quản trị Trạm Y tế và theo dõi tiến độ.',
-      icon: MessageSquare,
-      view: 'feedback_tracking',
-    },
-    {
-      id: 'apps',
-      title: 'Kho Ứng dụng Y tế Số',
-      description: 'Truy cập tập trung các công cụ và nền tảng liên kết của đơn vị.',
-      icon: LayoutGrid,
-      view: 'apps',
-    },
-    {
-      id: 'portal',
-      title: 'Cổng Thông tin Chính',
-      description: 'Quay về trang chủ công khai để xem lịch trực, tiêm chủng và tin tức.',
-      icon: Building2,
-      view: 'portal',
-    },
   ];
 
   return (
@@ -651,7 +653,8 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
             : 'rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
         }
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 sm:py-0 sm:h-16 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+          {/* Header Row 1: Brand & Verified Title */}
           <div className="flex items-center gap-3 min-w-0">
             <StationLogo size={36} />
             <div className="min-w-0">
@@ -662,33 +665,37 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                 <VerifiedBlueTick size="sm" />
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {stationTitle} · Khu vực đặc quyền riêng cho tài khoản đã xác minh
+                {stationTitle} · Tài khoản đã xác minh
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Header Row 2 on mobile (dời xuống dưới): Action buttons */}
+          <div className="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0 shrink-0 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => void loadVerifiedData()}
               disabled={loading}
-              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+              className="flex-1 sm:flex-none h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 transition"
+              title="Đồng bộ trạng thái từ máy chủ"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Đồng bộ</span>
+              <span>Đồng bộ</span>
             </button>
             <button
               type="button"
               onClick={() => handleNavigateTarget('account')}
-              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="flex-1 sm:flex-none h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
+              title="Xem hồ sơ định danh"
             >
               <UserCheck className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-              <span className="hidden md:inline">Hồ sơ</span>
+              <span>Hồ sơ</span>
             </button>
             <button
               type="button"
               onClick={onExitToPortal}
-              className="h-9 px-3.5 rounded-xl bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
+              className="flex-1 sm:flex-none h-9 px-3.5 rounded-xl bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
+              title="Quay lại Cổng thông tin Trạm Y Tế Số"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Về Cổng thông tin</span>
@@ -727,7 +734,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-slate-400">Trạng thái</span>
                   <span className="font-bold text-sky-700 dark:text-sky-400">
-                    Verified đang hoạt động
+                    {vipStatus.isVip || userProfile?.isVip ? 'Đã xác minh' : 'Bản xem trước'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -738,16 +745,27 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled
-                aria-disabled="true"
-                className="w-full py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-not-allowed opacity-85"
-                title="Tài khoản đã sở hữu trạng thái Verify nên tính năng mua gói Verify đã được vô hiệu hóa"
-              >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Đã mua Verify · Khóa mua lại</span>
-              </button>
+              {vipStatus.isVip || userProfile?.isVip ? (
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="w-full py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-not-allowed opacity-85"
+                  title="Tài khoản đã sở hữu trạng thái Verify"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Đã xác minh</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onNavigate?.('vip_premium')}
+                  className="w-full py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                >
+                  <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Kích hoạt Verify ngay</span>
+                </button>
+              )}
             </div>
 
             {/* Navigation Menu */}
@@ -792,13 +810,37 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
           <main className="lg:col-span-8 xl:col-span-9 space-y-5">
             {activeTab === 'overview' && (
               <>
+                {/* Digital VIP Membership Card */}
+                <VipBankCard
+                  userDisplayName={displayName}
+                  orderCode={vipStatus.vipOrderCode || latestPaidOrder?.orderCode}
+                  uid={currentUser?.uid}
+                  isVip={Boolean(vipStatus.isVip || userProfile?.isVip)}
+                  vipTier={vipStatus.vipTier || 'Platinum VIP'}
+                  packageName={vipStatus.vipPackageName || matchedPackage?.name || 'Gói Xác Minh Chính Thức'}
+                  activatedAt={vipStatus.vipActivatedAt || latestPaidOrder?.paidAt}
+                  expiresAt={vipStatus.vipExpiresAt}
+                  remainingDaysText={remainingDaysText}
+                  previewMode={!vipStatus.isVip && !userProfile?.isVip}
+                  showControls={true}
+                  email={userProfile?.email || currentUser?.email || ''}
+                  phoneNumber={userProfile?.verifiedPhone || userProfile?.phoneNumber || ''}
+                  citizenId={userProfile?.citizenId || ''}
+                  avatarUrl={userProfile?.avatarUrl || currentUser?.photoURL || ''}
+                  accountLabel={userProfile?.position || userProfile?.department || ''}
+                  verificationSource={
+                    vipStatus.source === 'sepay' || latestPaidOrder ? 'Thanh toán SePay' : 'Phê duyệt Quản trị viên'
+                  }
+                  className="mb-2"
+                />
+
                 {/* Official Credential Card */}
                 <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
                   <div className="p-6 bg-gradient-to-r from-sky-700 via-blue-800 to-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1.5 min-w-0">
                       <div className="text-xs font-semibold text-sky-200 flex items-center gap-1.5">
                         <ShieldCheck className="w-4 h-4 shrink-0" />
-                        <span>Chứng thư Định danh Điện tử Chính thức</span>
+                        <span>Chứng thư Định danh Điện tử</span>
                       </div>
                       <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight flex items-center gap-2 flex-wrap">
                         <span>{displayName}</span>
@@ -807,7 +849,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                       <p className="text-xs text-sky-100/90">
                         {vipStatus.vipPackageName ||
                           matchedPackage?.name ||
-                          'Xác Minh Tài Khoản Chính Thức (Verified)'}
+                          'Đã xác minh'}
                         {vipStatus.vipOrderCode ? ` · Mã đối soát ${vipStatus.vipOrderCode}` : ''}
                       </p>
                     </div>
@@ -871,7 +913,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                       <div className="text-slate-500 dark:text-slate-400">Nguồn xác thực</div>
                       <div className="font-semibold text-emerald-700 dark:text-emerald-400">
                         {vipStatus.source === 'sepay' || latestPaidOrder
-                          ? 'SePay VietQR Tự động'
+                          ? 'SePay'
                           : 'Phê duyệt Quản trị viên'}
                       </div>
                     </div>
@@ -882,7 +924,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                     <div className="flex items-start sm:items-center gap-2.5 text-slate-600 dark:text-slate-300">
                       <Lock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5 sm:mt-0" />
                       <span>
-                        Tài khoản đã hoàn tất xác minh nên chức năng mua lại gói Verify đã được vô hiệu hóa để tránh phát sinh giao dịch trùng lặp.
+                        Tài khoản đã hoàn tất xác minh.
                       </span>
                     </div>
                     <button
@@ -892,7 +934,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                       className="h-9 px-3.5 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-bold inline-flex items-center justify-center gap-1.5 cursor-not-allowed whitespace-nowrap shrink-0"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Đã sở hữu Verify</span>
+                      <span>Đã xác minh</span>
                     </button>
                   </div>
                 </section>
@@ -920,7 +962,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                           )}
                         </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Các đơn hàng được Admin cấu hình số tiền riêng gửi cho tài khoản của bạn. Bạn có thể áp dụng Voucher ưu đãi và quét mã VietQR để thanh toán ngay.
+                          Đơn hàng do Admin tạo riêng cho bạn. Áp dụng Voucher và quét VietQR để thanh toán.
                         </p>
                       </div>
                       <button
@@ -933,78 +975,92 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                       </button>
                     </div>
 
-                    <div className="space-y-2.5">
-                      {[...unpaidCustomOrders, ...adminCustomOrders.filter(o => o.status === 'paid' || o.status === 'cancelled')]
-                        .slice(0, 3)
-                        .map(ord => (
-                          <div
-                            key={ord.orderCode}
-                            className="p-4 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                          >
-                            <div className="space-y-1 min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                                  {ord.orderCode}
-                                </span>
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    ord.status === 'paid'
-                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                      : ord.status === 'underpaid'
-                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                                      : ord.status === 'cancelled'
-                                      ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
-                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                                  }`}
-                                >
-                                  {ord.status === 'paid'
-                                    ? 'Đã thanh toán'
-                                    : ord.status === 'underpaid'
-                                    ? 'Chuyển thiếu tiền'
-                                    : ord.status === 'cancelled'
-                                    ? 'Đã hủy'
-                                    : 'Chờ thanh toán'}
-                                </span>
-                                {ord.appliedVoucherCode && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
-                                    Voucher {ord.appliedVoucherCode}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                                {ord.packageName}
-                              </div>
-                              {(ord.adminNote || ord.description) && (
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                  {ord.adminNote || ord.description}
-                                </p>
-                              )}
-                            </div>
-
-                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                              <div className="text-right">
-                                {ord.originalAmountVnd && ord.originalAmountVnd > ord.amountVnd && (
-                                  <div className="text-[11px] text-slate-400 line-through font-mono tabular-nums">
-                                    {formatVnd(ord.originalAmountVnd)}
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90">
+                      <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+                        <thead>
+                          <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
+                            <th className="py-2.5 px-3.5">Mã đơn</th>
+                            <th className="py-2.5 px-3.5">Gói / Dịch vụ</th>
+                            <th className="py-2.5 px-3.5">Ghi chú</th>
+                            <th className="py-2.5 px-3.5">Số tiền</th>
+                            <th className="py-2.5 px-3.5">Trạng thái</th>
+                            <th className="py-2.5 px-3.5 text-right">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {[...unpaidCustomOrders, ...adminCustomOrders.filter(o => o.status === 'paid' || o.status === 'cancelled')]
+                            .slice(0, 3)
+                            .map(ord => (
+                              <tr key={ord.orderCode} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 whitespace-nowrap">
+                                <td className="py-3 px-3.5 whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                    <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                                      {ord.orderCode}
+                                    </span>
+                                    {ord.appliedVoucherCode && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                                        {ord.appliedVoucherCode}
+                                      </span>
+                                    )}
                                   </div>
-                                )}
-                                <div className="font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-300 tabular-nums">
-                                  {formatVnd(ord.amountVnd)}
-                                </div>
-                              </div>
-                              {ord.status !== 'paid' && ord.status !== 'cancelled' && (
-                                <button
-                                  type="button"
-                                  onClick={() => openOrderQrModal(ord)}
-                                  className="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                                >
-                                  <QrCode className="w-3.5 h-3.5" />
-                                  <span>Mở thanh toán VietQR</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
+                                </td>
+                                <td className="py-3 px-3.5 font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                  {ord.packageName}
+                                </td>
+                                <td className="py-3 px-3.5 text-[11px] text-slate-500 dark:text-slate-400 max-w-[220px] truncate whitespace-nowrap">
+                                  {ord.adminNote || ord.description || '—'}
+                                </td>
+                                <td className="py-3 px-3.5 whitespace-nowrap">
+                                  <div className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                                    <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                      {formatVnd(ord.amountVnd)}
+                                    </span>
+                                    {ord.originalAmountVnd && ord.originalAmountVnd > ord.amountVnd && (
+                                      <span className="text-[11px] text-slate-400 line-through font-mono tabular-nums">
+                                        {formatVnd(ord.originalAmountVnd)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-3.5 whitespace-nowrap">
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+                                      ord.status === 'paid'
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                        : ord.status === 'underpaid'
+                                        ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                        : ord.status === 'cancelled'
+                                        ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    {ord.status === 'paid'
+                                      ? 'Đã thanh toán'
+                                      : ord.status === 'underpaid'
+                                      ? 'Chuyển thiếu tiền'
+                                      : ord.status === 'cancelled'
+                                      ? 'Đã hủy'
+                                      : 'Chờ thanh toán'}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                                  {ord.status !== 'paid' && ord.status !== 'cancelled' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openOrderQrModal(ord)}
+                                      className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                    >
+                                      <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Mở thanh toán VietQR</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
                     </div>
                   </section>
                 )}
@@ -1068,7 +1124,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                       <VerifiedBlueTick size="sm" />
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      Gói Verify chỉ có 1 quyền lợi duy nhất: xác nhận bạn là người thật đã được xác minh trên toàn hệ thống.
+                      Xác nhận bạn là người thật đã xác minh trên toàn hệ thống.
                     </p>
                   </div>
                   <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
@@ -1131,7 +1187,7 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                       <span>Đơn Hàng Cấu Hình Số Tiền Riêng ({adminCustomOrders.length})</span>
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Các đơn hàng do Quản trị viên tạo riêng cho tài khoản của bạn. Tính năng mua lại gói Verify vẫn được khóa an toàn.
+                      Đơn hàng do Quản trị viên tạo riêng cho tài khoản của bạn.
                     </p>
                   </div>
                   <button
@@ -1147,33 +1203,67 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                 {adminCustomOrders.length === 0 ? (
                   <div className="p-8 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-800 text-center space-y-2">
                     <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                      Hiện chưa có đơn hàng cấu hình riêng nào từ Quản trị viên
+                      Chưa có đơn hàng riêng từ Quản trị viên
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                      Khi Quản trị viên tạo đơn hàng thanh toán riêng cho tài khoản của bạn, đơn hàng sẽ hiển thị tại đây để bạn áp dụng Voucher và quét VietQR.
+                      Đơn thanh toán riêng do Admin tạo sẽ hiển thị tại đây.
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-3">
-                    {adminCustomOrders.map(order => {
-                      const eligibleVouchers = getEligibleVouchersForOrder(order);
-                      const chosenCode = selectedVoucherByOrder[order.orderCode] || '';
-                      return (
-                        <div
-                          key={order.orderCode}
-                          className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/35 space-y-3 text-xs"
-                        >
-                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                            <div className="space-y-1 min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono font-bold text-sm text-slate-900 dark:text-white tabular-nums">
-                                  {order.orderCode}
-                                </span>
-                                <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
-                                  Giá cấu hình riêng
-                                </span>
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                    <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
+                          <th className="py-2.5 px-3.5">Mã đơn</th>
+                          <th className="py-2.5 px-3.5">Gói / Dịch vụ</th>
+                          <th className="py-2.5 px-3.5">Ghi chú</th>
+                          <th className="py-2.5 px-3.5">Số tiền</th>
+                          <th className="py-2.5 px-3.5">Trạng thái</th>
+                          <th className="py-2.5 px-3.5">Voucher</th>
+                          <th className="py-2.5 px-3.5">Thời gian &amp; Mã GD</th>
+                          <th className="py-2.5 px-3.5 text-right">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {adminCustomOrders.map(order => {
+                          const eligibleVouchers = getEligibleVouchersForOrder(order);
+                          const chosenCode = selectedVoucherByOrder[order.orderCode] || '';
+                          return (
+                            <tr
+                              key={order.orderCode}
+                              className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 whitespace-nowrap"
+                            >
+                              <td className="py-3 px-3.5 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                  <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                                    {order.orderCode}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold whitespace-nowrap">
+                                    Giá cấu hình riêng
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3.5 font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                                {order.packageName}
+                              </td>
+                              <td className="py-3 px-3.5 text-[11px] text-slate-600 dark:text-slate-300 max-w-[220px] truncate whitespace-nowrap">
+                                {order.adminNote || order.description || '—'}
+                              </td>
+                              <td className="py-3 px-3.5 whitespace-nowrap">
+                                <div className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                                  <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                    {formatVnd(order.amountVnd)}
+                                  </span>
+                                  {order.originalAmountVnd && order.originalAmountVnd > order.amountVnd && (
+                                    <span className="font-mono text-[11px] text-slate-400 line-through tabular-nums">
+                                      {formatVnd(order.originalAmountVnd)}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-3.5 whitespace-nowrap">
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
                                     order.status === 'paid'
                                       ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                                       : order.status === 'underpaid'
@@ -1191,21 +1281,45 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                                     ? 'Đã hủy'
                                     : 'Chờ thanh toán'}
                                 </span>
-                                {order.appliedVoucherCode && (
-                                  <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
-                                    Voucher {order.appliedVoucherCode} (-{formatVnd(order.discountVnd || 0)})
+                              </td>
+                              <td className="py-3 px-3.5 whitespace-nowrap">
+                                {order.appliedVoucherCode ? (
+                                  <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                                    {order.appliedVoucherCode} (-{formatVnd(order.discountVnd || 0)})
                                   </span>
+                                ) : order.status === 'pending' && eligibleVouchers.length > 0 ? (
+                                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                    <select
+                                      value={chosenCode}
+                                      onChange={e =>
+                                        setSelectedVoucherByOrder(prev => ({
+                                          ...prev,
+                                          [order.orderCode]: e.target.value,
+                                        }))
+                                      }
+                                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-800 dark:text-slate-100 max-w-[180px]"
+                                    >
+                                      <option value="">-- Chọn Voucher --</option>
+                                      {eligibleVouchers.map(v => (
+                                        <option key={v.id} value={v.code}>
+                                          {v.code} ({v.discountType === 'percent' ? `-${v.discountValue}%` : `-${formatVnd(v.discountValue)}`})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      disabled={!chosenCode || applyingVoucherOrderCode === order.orderCode}
+                                      onClick={() => void handleApplyVoucherToOrder(order.orderCode, chosenCode)}
+                                      className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      {applyingVoucherOrderCode === order.orderCode ? 'Đang áp...' : 'Áp dụng'}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
                                 )}
-                              </div>
-                              <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                                {order.packageName}
-                              </div>
-                              {(order.adminNote || order.description) && (
-                                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                                  {order.adminNote || order.description}
-                                </p>
-                              )}
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              </td>
+                              <td className="py-3 px-3.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                                 {order.paidAt
                                   ? `Xác nhận lúc ${new Date(order.paidAt).toLocaleString('vi-VN')}${
                                       order.sepayReferenceCode ? ` · Mã GD: ${order.sepayReferenceCode}` : ''
@@ -1213,84 +1327,41 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                                   : order.status === 'underpaid'
                                   ? `Đã nhận ${formatVnd(order.paidAmountVnd || 0)} / ${formatVnd(order.amountVnd)}`
                                   : `Tạo lúc ${new Date(order.createdAt).toLocaleString('vi-VN')}`}
-                              </div>
-                            </div>
-
-                            <div className="flex flex-col sm:items-end gap-2 shrink-0">
-                              <div className="flex items-baseline gap-2">
-                                {order.originalAmountVnd && order.originalAmountVnd > order.amountVnd && (
-                                  <span className="font-mono text-xs text-slate-400 line-through tabular-nums">
-                                    {formatVnd(order.originalAmountVnd)}
-                                  </span>
-                                )}
-                                <span className="font-mono font-extrabold text-base text-emerald-700 dark:text-emerald-300 tabular-nums">
-                                  {formatVnd(order.amountVnd)}
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                {order.status !== 'paid' && order.status !== 'cancelled' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openOrderQrModal(order)}
-                                    className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                                  >
-                                    <QrCode className="w-3.5 h-3.5" />
-                                    <span>Mở mã QR thanh toán</span>
-                                  </button>
-                                )}
-                                {isActualAdmin && (
-                                  <button
-                                    type="button"
-                                    disabled={deletingOrderCode === order.orderCode}
-                                    onClick={() => setConfirmDeleteOrder(order)}
-                                    className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                                    title="Xóa đơn hàng (Chỉ Quản trị viên)"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>Xóa</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Apply Claimed Voucher to Pending Custom Order */}
-                          {order.status === 'pending' && !order.appliedVoucherCode && eligibleVouchers.length > 0 && (
-                            <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                              <select
-                                value={chosenCode}
-                                onChange={e =>
-                                  setSelectedVoucherByOrder(prev => ({
-                                    ...prev,
-                                    [order.orderCode]: e.target.value,
-                                  }))
-                                }
-                                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
-                              >
-                                <option value="">-- Chọn Voucher trong kho để giảm giá đơn này --</option>
-                                {eligibleVouchers.map(v => (
-                                  <option key={v.id} value={v.code}>
-                                    {v.code} · {v.name} (
-                                    {v.discountType === 'percent' ? `-${v.discountValue}%` : `-${formatVnd(v.discountValue)}`}
-                                    )
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                disabled={!chosenCode || applyingVoucherOrderCode === order.orderCode}
-                                onClick={() => void handleApplyVoucherToOrder(order.orderCode, chosenCode)}
-                                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                              >
-                                {applyingVoucherOrderCode === order.orderCode
-                                  ? 'Đang áp dụng...'
-                                  : 'Áp dụng Voucher'}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                              </td>
+                              <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                                  {order.status !== 'paid' && order.status !== 'cancelled' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openOrderQrModal(order)}
+                                      className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                    >
+                                      <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Mở mã QR thanh toán</span>
+                                    </button>
+                                  )}
+                                  {isActualAdmin && (
+                                    <button
+                                      type="button"
+                                      disabled={deletingOrderCode === order.orderCode}
+                                      onClick={() => setConfirmDeleteOrder(order)}
+                                      className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                                      title="Xóa đơn hàng (Chỉ Quản trị viên)"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Xóa</span>
+                                    </button>
+                                  )}
+                                  {(order.status === 'paid' || order.status === 'cancelled') && !isActualAdmin && (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </section>
@@ -1350,155 +1421,126 @@ export const VerifiedMemberPortal: React.FC<VerifiedMemberPortalProps> = ({
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
-                    {orders.map(order => (
-                      <div
-                        key={order.orderCode}
-                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                      >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono font-bold text-sm text-slate-900 dark:text-white tabular-nums">
-                              {order.orderCode}
-                            </span>
-                            {order.customAmountConfiguredByAdmin && (
-                              <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
-                                Giá cấu hình riêng
-                              </span>
-                            )}
-                            {order.appliedVoucherCode && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
-                                {order.appliedVoucherCode}
-                              </span>
-                            )}
-                            <span className="text-slate-400">·</span>
-                            <span
-                              className={`font-bold ${
-                                order.status === 'paid'
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : order.status === 'underpaid'
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : order.status === 'cancelled'
-                                  ? 'text-slate-500 dark:text-slate-400'
-                                  : 'text-amber-600 dark:text-amber-400'
-                              }`}
-                            >
-                              {order.status === 'paid'
-                                ? 'Đã thanh toán'
-                                : order.status === 'underpaid'
-                                ? 'Chuyển thiếu tiền'
-                                : order.status === 'cancelled'
-                                ? 'Đã hủy'
-                                : 'Chờ thanh toán'}
-                            </span>
-                            {order.sepayGateway && (
-                              <>
-                                <span className="text-slate-400">·</span>
-                                <span className="text-slate-600 dark:text-slate-300">
-                                  {order.sepayGateway}
+                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                    <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
+                          <th className="py-2.5 px-3.5">Mã đơn</th>
+                          <th className="py-2.5 px-3.5">Gói / Dịch vụ</th>
+                          <th className="py-2.5 px-3.5">Số tiền</th>
+                          <th className="py-2.5 px-3.5">Trạng thái</th>
+                          <th className="py-2.5 px-3.5">Cổng TT / Mã GD</th>
+                          <th className="py-2.5 px-3.5">Thời gian</th>
+                          <th className="py-2.5 px-3.5 text-right">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {orders.map(order => (
+                          <tr
+                            key={order.orderCode}
+                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 whitespace-nowrap"
+                          >
+                            <td className="py-3 px-3.5 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                                  {order.orderCode}
                                 </span>
-                              </>
-                            )}
-                          </div>
-                          <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                            {order.packageName}
-                          </div>
-                          <div className="text-slate-500 dark:text-slate-400 tabular-nums">
-                            {order.paidAt
-                              ? `Xác nhận lúc ${new Date(order.paidAt).toLocaleString('vi-VN')}`
-                              : `Tạo lúc ${new Date(order.createdAt).toLocaleString('vi-VN')}`}
-                            {order.sepayReferenceCode
-                              ? ` · Mã GD: ${order.sepayReferenceCode}`
-                              : ''}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0">
-                          <div className="text-right">
-                            {order.originalAmountVnd && order.originalAmountVnd > order.amountVnd && (
-                              <div className="font-mono text-[11px] text-slate-400 line-through tabular-nums">
-                                {formatVnd(order.originalAmountVnd)}
+                                {order.customAmountConfiguredByAdmin && (
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold whitespace-nowrap">
+                                    Giá cấu hình riêng
+                                  </span>
+                                )}
+                                {order.appliedVoucherCode && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                                    {order.appliedVoucherCode}
+                                  </span>
+                                )}
                               </div>
-                            )}
-                            <span className="font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-300 tabular-nums">
-                              {formatVnd(order.amountVnd)}
-                            </span>
-                          </div>
-                          {order.status !== 'paid' && order.status !== 'cancelled' && (
-                            <button
-                              type="button"
-                              onClick={() => openOrderQrModal(order)}
-                              className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                            >
-                              <QrCode className="w-3.5 h-3.5" />
-                              <span>Mở mã QR</span>
-                            </button>
-                          )}
-                          {isActualAdmin && (
-                            <button
-                              type="button"
-                              disabled={deletingOrderCode === order.orderCode}
-                              onClick={() => setConfirmDeleteOrder(order)}
-                              className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                              title="Xóa đơn hàng (Chỉ Quản trị viên)"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Xóa</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                            </td>
+                            <td className="py-3 px-3.5 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                              {order.packageName}
+                            </td>
+                            <td className="py-3 px-3.5 whitespace-nowrap">
+                              <div className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                                <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                  {formatVnd(order.amountVnd)}
+                                </span>
+                                {order.originalAmountVnd && order.originalAmountVnd > order.amountVnd && (
+                                  <span className="font-mono text-[11px] text-slate-400 line-through tabular-nums">
+                                    {formatVnd(order.originalAmountVnd)}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3.5 whitespace-nowrap">
+                              <span
+                                className={`font-bold whitespace-nowrap ${
+                                  order.status === 'paid'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : order.status === 'underpaid'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : order.status === 'cancelled'
+                                    ? 'text-slate-500 dark:text-slate-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {order.status === 'paid'
+                                  ? 'Đã thanh toán'
+                                  : order.status === 'underpaid'
+                                  ? 'Chuyển thiếu tiền'
+                                  : order.status === 'cancelled'
+                                  ? 'Đã hủy'
+                                  : 'Chờ thanh toán'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {[order.sepayGateway, order.sepayReferenceCode ? `Mã GD: ${order.sepayReferenceCode}` : '']
+                                .filter(Boolean)
+                                .join(' · ') || '—'}
+                            </td>
+                            <td className="py-3 px-3.5 text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                              {order.paidAt
+                                ? `Xác nhận lúc ${new Date(order.paidAt).toLocaleString('vi-VN')}`
+                                : `Tạo lúc ${new Date(order.createdAt).toLocaleString('vi-VN')}`}
+                            </td>
+                            <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                                {order.status !== 'paid' && order.status !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openOrderQrModal(order)}
+                                    className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Mở mã QR</span>
+                                  </button>
+                                )}
+                                {isActualAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingOrderCode === order.orderCode}
+                                    onClick={() => setConfirmDeleteOrder(order)}
+                                    className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                                    title="Xóa đơn hàng (Chỉ Quản trị viên)"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Xóa</span>
+                                  </button>
+                                )}
+                                {(order.status === 'paid' || order.status === 'cancelled') && !isActualAdmin && (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </section>
             )}
 
-            {activeTab === 'shortcuts' && (
-              <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-                <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                  <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                    Cổng Kết Nối Nhanh Dành Cho Thành Viên Verified
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Chuyển thẳng tới các dịch vụ y tế số và khu vực quản lý hồ sơ của bạn.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {portalShortcuts.map(item => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() =>
-                          item.view === 'portal'
-                            ? onExitToPortal()
-                            : handleNavigateTarget(item.view)
-                        }
-                        className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-sky-400 dark:hover:border-sky-600 text-left flex items-start justify-between gap-3 transition cursor-pointer group"
-                      >
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
-                            <Icon className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-sky-700 dark:group-hover:text-sky-300 transition">
-                              {item.title}
-                            </div>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                              {item.description}
-                            </p>
-                          </div>
-                        </div>
-                        <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-sky-600 shrink-0 mt-0.5" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
           </main>
         </div>
       </div>

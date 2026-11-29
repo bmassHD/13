@@ -189,7 +189,7 @@ export const SepayCheckoutModal: React.FC<SepayCheckoutModalProps> = ({
               }`}
             >
               <QrCode className="w-4 h-4" />
-              <span>Quét mã QR (VietQR)</span>
+              <span>VietQR</span>
             </button>
             <button
               type="button"
@@ -201,7 +201,7 @@ export const SepayCheckoutModal: React.FC<SepayCheckoutModalProps> = ({
               }`}
             >
               <Building2 className="w-4 h-4" />
-              <span>Chọn ngân hàng (Chuyển khoản nhanh)</span>
+              <span>Ngân hàng</span>
             </button>
           </div>
         </div>

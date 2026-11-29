@@ -888,7 +888,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   }
   rawSystemItems.push({
     id: userProfile?.isVip ? 'verified_portal' : 'vip_premium',
-    label: userProfile?.isVip ? 'Site Riêng Verified' : 'Xác minh Tài khoản',
+    label: userProfile?.isVip ? 'Xác minh danh tính' : 'Xác minh Tài khoản',
     icon: BadgeCheck,
     badge: userProfile?.isVip ? 'Verified' : 'SePay',
   });

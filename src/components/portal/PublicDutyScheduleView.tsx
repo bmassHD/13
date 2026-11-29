@@ -2346,8 +2346,8 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
                   <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
                     Lịch Làm Việc Cơ Quan &amp; Chấm Công
                   </h3>
-                  <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Dữ liệu chấm công thực tế theo từng ngày (không dùng dữ liệu mặc định). Ô chưa chấm công hiển thị “— Chưa chấm”.
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Bảng chấm công thực tế theo ngày. Ô chưa chấm hiển thị &ldquo;— Chưa chấm&rdquo;.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2375,8 +2375,8 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
                         <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                         <span>Cấu Hình Chấm Công Nhanh</span>
                       </div>
-                      <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400">
-                        Chọn trạng thái và ngày mục tiêu bên dưới, sau đó bấm <strong>Áp dụng cho nhân sự chưa chấm</strong> hoặc bấm trực tiếp vào từng ô Thứ Hai – Chủ Nhật để chấm / bỏ chấm nhanh.
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Chọn trạng thái rồi áp dụng nhanh hoặc bấm trực tiếp vào từng ngày.
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -2446,11 +2446,13 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
               )}
 
               <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-max">
+                <table className="w-full text-left text-xs sm:text-sm border-collapse min-w-max whitespace-nowrap">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-800">
                       <th className="p-3.5 whitespace-nowrap">Họ và tên</th>
-                      <th className="p-3.5 whitespace-nowrap">Chức vụ &amp; Khoa phòng</th>
+                      <th className="p-3.5 whitespace-nowrap">SĐT</th>
+                      <th className="p-3.5 whitespace-nowrap">Chức vụ</th>
+                      <th className="p-3.5 whitespace-nowrap">Khoa phòng</th>
                       <th className="p-3.5 whitespace-nowrap">Chức danh chuyên môn</th>
                       {attendanceWeekDays.map(dayCol => {
                         const isTargetDay = dayCol.dateKey === selectedAttendanceDate;
@@ -2464,12 +2466,10 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
                                 : ''
                             }`}
                           >
-                            <div className="flex flex-col">
-                              <span>{dayCol.label}</span>
-                              <span className="text-[11px] font-mono font-normal opacity-80 tabular-nums">
-                                {dayCol.shortDate}{isTodayCol ? ' · Hôm nay' : ''}
-                              </span>
-                            </div>
+                            <span>{dayCol.label}</span>
+                            <span className="text-[11px] font-mono font-normal opacity-80 tabular-nums ml-1.5">
+                              ({dayCol.shortDate}{isTodayCol ? ' · Hôm nay' : ''})
+                            </span>
                           </th>
                         );
                       })}
@@ -2478,7 +2478,7 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {staffRows.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="p-8 text-center text-slate-500">
+                        <td colSpan={12} className="p-8 text-center text-slate-500">
                           Chưa có dữ liệu nhân sự trong Sơ đồ tổ chức. Quản trị viên vui lòng cập nhật Sơ đồ tổ chức hoặc Nhân lực.
                         </td>
                       </tr>
@@ -2486,27 +2486,25 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
                       staffRows.map(staff => (
                         <tr key={staff.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                           <td className="p-3.5 font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                            <div className="space-y-0.5">
-                              <div>{staff.name}</div>
-                              {staff.phone && (
-                                <a
-                                  href={`tel:${staff.phone}`}
-                                  className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400 hover:underline block"
-                                >
-                                  {staff.phone}
-                                </a>
-                              )}
-                            </div>
+                            {staff.name}
                           </td>
-                          <td className="p-3.5 whitespace-nowrap">
-                            <div className="space-y-0.5">
-                              <span className="font-semibold text-emerald-800 dark:text-emerald-300 block">
-                                {staff.position}
-                              </span>
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                                {staff.dept}
-                              </span>
-                            </div>
+                          <td className="p-3.5 font-mono text-[11px] font-bold whitespace-nowrap">
+                            {staff.phone ? (
+                              <a
+                                href={`tel:${staff.phone}`}
+                                className="text-emerald-700 dark:text-emerald-400 hover:underline"
+                              >
+                                {staff.phone}
+                              </a>
+                            ) : (
+                              <span className="text-slate-400 font-normal">—</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                            {staff.position}
+                          </td>
+                          <td className="p-3.5 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {staff.dept}
                           </td>
                           <td className="p-3.5 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                             {staff.title || 'Cán bộ y tế'}
@@ -2532,22 +2530,22 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
                                         ? `${meta?.label}${rec.note ? ` · ${rec.note}` : ''} (Bấm để đổi sang "${ATTENDANCE_STATUS_META[quickAttendanceStatus].label}" hoặc bấm lần nữa để xóa)`
                                         : `Bấm để chấm "${ATTENDANCE_STATUS_META[quickAttendanceStatus].label}"`
                                     }
-                                    className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                                    className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
                                       meta
                                         ? meta.badgeClass
                                         : 'border-dashed border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:border-emerald-400 hover:text-emerald-700'
                                     }`}
                                   >
-                                    <div>{meta ? meta.label : '— Chưa chấm'}</div>
+                                    <span>{meta ? meta.label : '— Chưa chấm'}</span>
                                     {rec?.note && (
-                                      <div className="text-[10px] opacity-80 truncate max-w-[130px]">{rec.note}</div>
+                                      <span className="text-[10px] opacity-80 truncate max-w-[100px]">· {rec.note}</span>
                                     )}
                                   </button>
                                 ) : meta ? (
-                                  <div className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${meta.badgeClass}`}>
-                                    <div>{meta.label}</div>
+                                  <div className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 ${meta.badgeClass}`}>
+                                    <span>{meta.label}</span>
                                     {rec?.note && (
-                                      <div className="text-[10px] opacity-80 truncate max-w-[130px]">{rec.note}</div>
+                                      <span className="text-[10px] opacity-80 truncate max-w-[100px]">· {rec.note}</span>
                                     )}
                                   </div>
                                 ) : (
@@ -2785,7 +2783,7 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
             </div>
 
             <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 max-h-60">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-left text-xs border-collapse whitespace-nowrap">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800 font-bold text-slate-600 dark:text-slate-300">
                     <th className="p-2.5 whitespace-nowrap">Ngày</th>
@@ -2804,9 +2802,9 @@ export const PublicDutyScheduleView: React.FC<PublicDutyScheduleViewProps> = ({
                         {SCHEDULE_TYPE_META[row.type || 'duty']?.shortLabel || 'Trực 24/7'}
                       </td>
                       <td className="p-2.5 whitespace-nowrap">{row.shift}</td>
-                      <td className="p-2.5 font-medium">{row.title}</td>
-                      <td className="p-2.5">{row.doctorName || row.staffNames}</td>
-                      <td className="p-2.5">{row.location}</td>
+                      <td className="p-2.5 font-medium max-w-[200px] truncate" title={row.title || ''}>{row.title}</td>
+                      <td className="p-2.5 max-w-[200px] truncate" title={row.doctorName || row.staffNames || ''}>{row.doctorName || row.staffNames}</td>
+                      <td className="p-2.5 max-w-[180px] truncate" title={row.location || ''}>{row.location}</td>
                     </tr>
                   ))}
                 </tbody>

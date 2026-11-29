@@ -1060,13 +1060,6 @@ function MainApp() {
   const isStandaloneAdminMode =
     currentView === 'admin' && isAdmin && !requiresTwoFactorVerification && !isBanned && !blockedByAccessRestriction;
 
-  const isStandaloneVerifiedMode =
-    (currentView === 'vip_premium' || currentView === 'verified_portal') &&
-    Boolean(userProfile?.isVip) &&
-    !requiresTwoFactorVerification &&
-    !isBanned &&
-    !blockedByAccessRestriction;
-
   const globalModalsAndOverlays = (
     <>
       {/* Layer 1: First-session solid white splash overlay (once per session) */}
@@ -1130,17 +1123,6 @@ function MainApp() {
             onExitAdmin={() => setCurrentView('portal')}
           />
         </AdminShell>
-      ) : isStandaloneVerifiedMode ? (
-        <>
-          {globalModalsAndOverlays}
-          <VerifiedMemberPortal
-            key={currentUser?.uid || 'guest'}
-            settings={settings}
-            onExitToPortal={() => setCurrentView('portal')}
-            onNavigate={setCurrentView}
-            standalone
-          />
-        </>
       ) : (
         <AppShell
           currentView={currentView}
@@ -1154,30 +1136,6 @@ function MainApp() {
           openAdminSetupModal={() => setIsAdminSetupModalOpen(true)}
         >
           {globalModalsAndOverlays}
-
-          {/* Signed-in user prompt for cross-Firebase migration verification */}
-          {currentUser &&
-            settingsLoaded &&
-            settings.migrationReconciliationActive &&
-            userProfile?.migrationStatus !== 'confirmed' &&
-            currentView !== 'account' &&
-            !isBanned && (
-              <div className="mb-4 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/45 border border-amber-300 dark:border-amber-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
-                <div className="flex items-center gap-2.5">
-                  <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>
-                    <strong>Xác nhận dữ liệu tài khoản mới:</strong> Hệ thống vừa chuyển đổi Firebase. Vui lòng kiểm tra thông tin hồ sơ của bạn xem đã đúng &amp; đủ chưa.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCurrentView('account')}
-                  className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap self-start sm:self-auto transition cursor-pointer"
-                >
-                  Kiểm tra ngay
-                </button>
-              </div>
-            )}
 
       {/* Admin notice bar when viewing while their own environment matches an active block rule */}
       {isAdmin && accessEval.isBlocked && (
@@ -1972,7 +1930,17 @@ function MainApp() {
             )
           )}
 
-          {(currentView === 'vip_premium' || currentView === 'verified_portal') && (
+          {currentView === 'verified_portal' && (
+            <VerifiedMemberPortal
+              key={currentUser?.uid || 'guest'}
+              settings={settings}
+              onExitToPortal={() => setCurrentView('portal')}
+              onNavigate={setCurrentView}
+              standalone={false}
+            />
+          )}
+
+          {currentView === 'vip_premium' && (
             <VipPremiumView
               key={currentUser?.uid || 'guest'}
               settings={settings}

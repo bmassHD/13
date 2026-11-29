@@ -301,7 +301,7 @@ export const LoggedInDevicesPanel: React.FC<LoggedInDevicesPanelProps> = ({
               <div key={dev.deviceId} className="p-3 sm:px-4 space-y-2">
                 <div className="flex items-center justify-between gap-3">
                   {/* Left: Icon + Name + Badges */}
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                         isActiveSession
@@ -312,18 +312,18 @@ export const LoggedInDevicesPanel: React.FC<LoggedInDevicesPanelProps> = ({
                       <DeviceIcon className="w-4.5 h-4.5" />
                     </div>
 
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
+                    <div className="min-w-0 flex-1 space-y-0.5 overflow-x-auto">
+                      <div className="flex items-center gap-2 flex-nowrap whitespace-nowrap">
+                        <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate max-w-[240px]" title={dev.deviceName}>
                           {dev.deviceName}
                         </span>
                         {isCurrent && (
-                          <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded shrink-0">
                             Máy này
                           </span>
                         )}
                         <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
                             isActiveSession
                               ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
@@ -332,29 +332,29 @@ export const LoggedInDevicesPanel: React.FC<LoggedInDevicesPanelProps> = ({
                           {isActiveSession ? 'Hoạt động' : 'Đã kết thúc'}
                         </span>
                         <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 ${
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 shrink-0 ${
                             dev.isTrusted
                               ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                               : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
                           }`}
                         >
-                          <ShieldCheck className="w-2.5 h-2.5" />
+                          <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
                           <span>{dev.isTrusted ? 'Đã duyệt' : 'Chưa duyệt'}</span>
                         </span>
                       </div>
 
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-x-2 flex-nowrap whitespace-nowrap">
                         <span>{formatPlatformLabel(dev.platform)}</span>
                         {dev.browser && <span>· {dev.browser}</span>}
                         <span>· {formatMethodLabel(dev.verificationMethod)}</span>
                         <span className="text-slate-300 dark:text-slate-700">·</span>
                         <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-slate-400" />
+                          <Clock className="w-3 h-3 text-slate-400 shrink-0" />
                           <span>{formatDateTimeVi(dev.lastActiveAt)}</span>
                         </span>
                         {dev.biometricEnabled && (
                           <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-medium">
-                            <Fingerprint className="w-3 h-3" />
+                            <Fingerprint className="w-3 h-3 shrink-0" />
                             <span>Sinh trắc</span>
                           </span>
                         )}

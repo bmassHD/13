@@ -150,11 +150,13 @@ export const EventImportModal: React.FC<EventImportModalProps> = ({ rows, onClos
         {/* Table preview */}
         <div className="flex-1 overflow-auto p-4 sm:p-5">
           <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                   <th className="py-2.5 px-3">Dòng</th>
-                  <th className="py-2.5 px-3">Tên sự kiện &amp; Lời chúc</th>
+                  <th className="py-2.5 px-3">Tên sự kiện</th>
+                  <th className="py-2.5 px-3">Địa điểm</th>
+                  <th className="py-2.5 px-3">Lời chúc</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">Ngày diễn ra</th>
                   <th className="py-2.5 px-3">Phân loại</th>
                   <th className="py-2.5 px-3">Trạng thái</th>
@@ -175,33 +177,23 @@ export const EventImportModal: React.FC<EventImportModalProps> = ({ rows, onClos
                       <td className="py-2.5 px-3 font-mono text-slate-500 tabular-nums">
                         #{row.rowNum}
                       </td>
-                      <td className="py-2.5 px-3 max-w-sm">
-                        <div className="font-bold text-slate-900 dark:text-white line-clamp-2">
-                          {row.title || '—'}
-                        </div>
-                        {row.location && (
-                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                            Địa điểm: {row.location}
-                          </div>
-                        )}
-                        {row.greetingMessage && (
-                          <div className="text-[11px] text-amber-700 dark:text-amber-300 italic line-clamp-1 mt-0.5">
-                            “{row.greetingMessage}”
-                          </div>
-                        )}
+                      <td className="py-2.5 px-3 max-w-[220px] font-bold text-slate-900 dark:text-white truncate" title={row.title || ''}>
+                        {row.title || '—'}
+                      </td>
+                      <td className="py-2.5 px-3 max-w-[180px] text-[11px] text-slate-500 truncate" title={row.location || ''}>
+                        {row.location || '—'}
+                      </td>
+                      <td className="py-2.5 px-3 max-w-[200px] text-[11px] text-amber-700 dark:text-amber-300 italic truncate" title={row.greetingMessage || ''}>
+                        {row.greetingMessage ? `“${row.greetingMessage}”` : '—'}
                       </td>
                       <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
                           {row.eventDate ? formatIsoDateVN(row.eventDate) : '—'}
-                        </div>
-                        {row.endDate && (
-                          <div className="text-[11px] text-slate-500">
-                            đến {formatIsoDateVN(row.endDate)}
-                          </div>
-                        )}
+                          {row.endDate ? ` → ${formatIsoDateVN(row.endDate)}` : ''}
+                        </span>
                         {row.isAnnual && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-700 dark:text-teal-400 mt-0.5">
-                            <Repeat className="w-3 h-3" /> Hằng năm
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-700 dark:text-teal-400 ml-2">
+                            <Repeat className="w-3 h-3 shrink-0" /> Hằng năm
                           </span>
                         )}
                       </td>

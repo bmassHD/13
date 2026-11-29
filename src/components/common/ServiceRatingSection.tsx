@@ -217,8 +217,8 @@ export const ServiceRatingSection: React.FC<ServiceRatingSectionProps> = ({
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-tight">
                     Đánh Giá Trải Nghiệm &amp; Dịch Vụ Y Tế
                   </h3>
-                  <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Ý kiến của người dân giúp Trạm Y tế nâng cao chất lượng phục vụ hằng ngày.
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Góp ý giúp nâng cao chất lượng phục vụ hằng ngày.
                   </p>
                 </div>
               </div>

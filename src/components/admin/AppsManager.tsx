@@ -1459,12 +1459,13 @@ export const AppsManager: React.FC<AppsManagerProps> = ({ settings }) => {
                   </div>
 
                   <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
-                    <table className="w-full text-left border-collapse text-xs">
+                    <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
                       <thead>
                         <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                           <th className="py-2.5 px-3">#</th>
                           <th className="py-2.5 px-3">Logo</th>
-                          <th className="py-2.5 px-3">Tên ứng dụng &amp; Link</th>
+                          <th className="py-2.5 px-3">Tên ứng dụng</th>
+                          <th className="py-2.5 px-3">Link (URL)</th>
                           <th className="py-2.5 px-3">Danh mục</th>
                           <th className="py-2.5 px-3">Trạng thái</th>
                         </tr>
@@ -1496,13 +1497,11 @@ export const AppsManager: React.FC<AppsManagerProps> = ({ settings }) => {
                                 )}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 max-w-[280px]">
-                              <div className="font-bold text-slate-900 dark:text-white truncate">
-                                {row.name || '—'}
-                              </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {row.url || '—'}
-                              </div>
+                            <td className="py-2.5 px-3 max-w-[200px] font-bold text-slate-900 dark:text-white truncate" title={row.name || ''}>
+                              {row.name || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 max-w-[240px] text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate" title={row.url || ''}>
+                              {row.url || '—'}
                             </td>
                             <td className="py-2.5 px-3">
                               <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold">

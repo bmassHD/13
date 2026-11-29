@@ -930,6 +930,7 @@ export class BackupService {
           };
 
           return {
+            ...data,
             id: d.id,
             uid: d.id,
             // Định danh y tế cá nhân
@@ -1466,6 +1467,25 @@ export class BackupService {
                 ...(u.personalReferralCode
                   ? { personalReferralCode: String(u.personalReferralCode).slice(0, 64) }
                   : {}),
+                ...(u.avatarUrl ? { avatarUrl: String(u.avatarUrl).slice(0, 512) } : {}),
+                ...(u.notes ? { notes: String(u.notes).slice(0, 512) } : {}),
+                ...(typeof u.isVip === 'boolean' ? { isVip: u.isVip } : {}),
+                ...(u.vipTier ? { vipTier: String(u.vipTier).slice(0, 64) } : {}),
+                ...(u.vipPackageName ? { vipPackageName: String(u.vipPackageName).slice(0, 128) } : {}),
+                ...(u.vipActivatedAt ? { vipActivatedAt: String(u.vipActivatedAt).slice(0, 64) } : {}),
+                ...(u.vipExpiresAt ? { vipExpiresAt: String(u.vipExpiresAt).slice(0, 64) } : {}),
+                ...(u.vipOrderCode ? { vipOrderCode: String(u.vipOrderCode).slice(0, 64) } : {}),
+                ...(u.organizationName ? { organizationName: String(u.organizationName).slice(0, 256) } : {}),
+                ...(u.organizationType ? { organizationType: String(u.organizationType).slice(0, 64) } : {}),
+                ...(u.taxCode ? { taxCode: String(u.taxCode).slice(0, 64) } : {}),
+                ...(u.businessLicenseNumber ? { businessLicenseNumber: String(u.businessLicenseNumber).slice(0, 128) } : {}),
+                ...(u.licenseIssueDate ? { licenseIssueDate: String(u.licenseIssueDate).slice(0, 64) } : {}),
+                ...(u.licenseIssuer ? { licenseIssuer: String(u.licenseIssuer).slice(0, 128) } : {}),
+                ...(u.legalRepresentative ? { legalRepresentative: String(u.legalRepresentative).slice(0, 128) } : {}),
+                ...(u.operatingField ? { operatingField: String(u.operatingField).slice(0, 256) } : {}),
+                ...(u.organizationAddress ? { organizationAddress: String(u.organizationAddress).slice(0, 256) } : {}),
+                ...(u.organizationPhone ? { organizationPhone: String(u.organizationPhone).slice(0, 32) } : {}),
+                ...(u.organizationEmail ? { organizationEmail: String(u.organizationEmail).slice(0, 256) } : {}),
                 claimStatus: 'pending',
                 migratedAt: nowIso,
                 ...(options?.sourceBackupTitle || parsed.metadata?.title

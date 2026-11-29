@@ -437,60 +437,79 @@ export const VoucherHubPanel: React.FC<VoucherHubPanelProps> = ({
             Bạn chưa nhận Voucher nào. Hãy nhấn &ldquo;Nhận Voucher vào kho&rdquo; ở mục bên trên trong khung giờ mở thưởng.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {claimed.map(c => {
-              const isUsed = Boolean(c.usedOrderCode);
-              const discountText =
-                c.discountType === 'percent'
-                  ? `Giảm ${c.discountValue}%`
-                  : `Giảm ${formatVnd(c.discountValue)}`;
+          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
+                  <th className="py-2.5 px-3.5">Mã Voucher</th>
+                  <th className="py-2.5 px-3.5">Tên ưu đãi</th>
+                  <th className="py-2.5 px-3.5">Mức giảm</th>
+                  <th className="py-2.5 px-3.5">Áp dụng</th>
+                  <th className="py-2.5 px-3.5">Trạng thái</th>
+                  <th className="py-2.5 px-3.5 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {claimed.map(c => {
+                  const isUsed = Boolean(c.usedOrderCode);
+                  const discountText =
+                    c.discountType === 'percent'
+                      ? `Giảm ${c.discountValue}%`
+                      : `Giảm ${formatVnd(c.discountValue)}`;
 
-              return (
-                <div
-                  key={c.id}
-                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-                    isUsed
-                      ? 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 opacity-80'
-                      : 'border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/20'
-                  }`}
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono font-extrabold text-slate-900 dark:text-white">
-                        {c.code}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[11px]">
-                        {discountText}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          isUsed
-                            ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
-                            : 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
-                        }`}
-                      >
-                        {isUsed ? `Đã dùng cho đơn ${c.usedOrderCode}` : 'Sẵn sàng dùng'}
-                      </span>
-                    </div>
-                    <div className="font-bold text-slate-800 dark:text-slate-200 truncate">{c.name}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Áp dụng: {formatAppliesToLabel(c.appliesTo)}
-                      {c.minOrderAmountVnd ? ` · Đơn tối thiểu ${formatVnd(c.minOrderAmountVnd)}` : ''}
-                    </div>
-                  </div>
-
-                  {!isUsed && onSelectVoucherForUse && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectVoucherForUse(c)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                  return (
+                    <tr
+                      key={c.id}
+                      className={`whitespace-nowrap ${
+                        isUsed
+                          ? 'bg-slate-50/60 dark:bg-slate-800/30 opacity-80'
+                          : 'hover:bg-emerald-50/30 dark:hover:bg-emerald-950/15'
+                      }`}
                     >
-                      Dùng ngay
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                      <td className="py-3 px-3.5 font-mono font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                        {c.code}
+                      </td>
+                      <td className="py-3 px-3.5 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                        {c.name}
+                      </td>
+                      <td className="py-3 px-3.5 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] whitespace-nowrap">
+                          {discountText}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3.5 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {formatAppliesToLabel(c.appliesTo)}
+                        {c.minOrderAmountVnd ? ` · Tối thiểu ${formatVnd(c.minOrderAmountVnd)}` : ''}
+                      </td>
+                      <td className="py-3 px-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+                            isUsed
+                              ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                              : 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                          }`}
+                        >
+                          {isUsed ? `Đã dùng cho đơn ${c.usedOrderCode}` : 'Sẵn sàng dùng'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                        {!isUsed && onSelectVoucherForUse ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectVoucherForUse(c)}
+                            className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            Dùng ngay
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </section>

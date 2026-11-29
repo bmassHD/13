@@ -76,6 +76,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
 }) => {
   const { showToast, showConfirm } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const restoreProgressRef = useRef<HTMLDivElement | null>(null);
 
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [remoteGithubFiles, setRemoteGithubFiles] = useState<RemoteGitHubBackupFile[]>([]);
@@ -390,13 +391,15 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
 
   const handleRestoreFromGitHubConfirmed = async (rawContent: string, fileName: string) => {
     showConfirm({
-      title: `Khôi phục từ bản sao lưu GitHub "${fileName}"?`,
-      message:
-        'Hệ thống sẽ tự động giải mã Base64 và phục hồi toàn bộ dữ liệu phân hệ theo bản sao lưu này. Bạn có chắc chắn muốn tiến hành?',
+      title: `Khôi phục từ GitHub "${fileName}"?`,
+      message: 'Hệ thống sẽ giải mã Base64 và phục hồi toàn bộ phân hệ từ bản sao lưu này.',
       confirmText: 'Khôi phục ngay',
       cancelText: 'Huỷ',
       isDangerous: true,
       onConfirm: async () => {
+        // Ẩn pop-up ngay để xem trực tiếp thanh tiến trình trên trang chính
+        setShowGitHubModal(false);
+        setPreviewingGitHubFile(null);
         setIsRestoring(true);
         setRestoreProgress({
           phase: 'parsing',
@@ -411,6 +414,9 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
           percent: 2,
           message: `Đang khởi tạo tiến trình khôi phục từ "${fileName}"...`,
         });
+        requestAnimationFrame(() => {
+          restoreProgressRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
         try {
           const res = await BackupService.restoreFromBackup(
             rawContent,
@@ -422,8 +428,6 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
           );
           if (res.success) {
             showToast('success', 'Khôi phục dữ liệu từ GitHub hoàn tất', res.message);
-            setShowGitHubModal(false);
-            setPreviewingGitHubFile(null);
             if (onDataRestored) {
               onDataRestored();
             }
@@ -459,26 +463,31 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
       return;
     }
 
-    const selectedLabels = restorePicker.selectedCollections
+    const pickerSnapshot = { ...restorePicker };
+    const selectedLabels = pickerSnapshot.selectedCollections
       .map(key => BACKUP_COLLECTIONS.find(c => c.key === key)?.label || key)
       .slice(0, 6)
       .join(', ');
     const extraCount =
-      restorePicker.selectedCollections.length > 6
-        ? ` và ${restorePicker.selectedCollections.length - 6} phân hệ khác`
+      pickerSnapshot.selectedCollections.length > 6
+        ? ` và ${pickerSnapshot.selectedCollections.length - 6} phân hệ khác`
         : '';
 
     showConfirm({
       title: migrationMode
         ? 'Khôi phục Chế độ Chuyển Firebase Mới?'
-        : `Khôi phục ${restorePicker.selectedCollections.length} phân hệ đã chọn?`,
+        : `Khôi phục ${pickerSnapshot.selectedCollections.length} phân hệ đã chọn?`,
       message: migrationMode
-        ? `Hệ thống sẽ khôi phục cấu hình & nội dung từ "${restorePicker.title}", KHÔNG ghi đè bảng User hiện tại, đồng thời đưa hồ sơ User cũ vào kho đối chiếu để người dùng đăng nhập xác nhận lại.`
-        : `Hệ thống sẽ phục hồi từ "${restorePicker.title}" cho các phân hệ: ${selectedLabels}${extraCount}. Các bản ghi trùng ID sẽ được cập nhật theo bản sao lưu này.`,
+        ? `Khôi phục cấu hình & nội dung từ "${pickerSnapshot.title}", giữ nguyên User hiện tại và đưa hồ sơ cũ vào kho đối chiếu.`
+        : `Phục hồi từ "${pickerSnapshot.title}" cho: ${selectedLabels}${extraCount}. Bản ghi trùng ID sẽ được cập nhật.`,
       confirmText: migrationMode ? 'Thực hiện chuyển đổi' : 'Tiến hành khôi phục',
       cancelText: 'Huỷ',
       isDangerous: true,
       onConfirm: async () => {
+        // Ẩn pop-up ngay để người dùng theo dõi trực tiếp tiến trình khôi phục
+        setRestorePicker(null);
+        setShowGitHubModal(false);
+        setPreviewingGitHubFile(null);
         setIsRestoring(true);
         setRestoreProgress({
           phase: 'parsing',
@@ -486,29 +495,32 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
             ? 'Đang chuẩn bị di trú sang Firebase mới'
             : 'Đang chuẩn bị khôi phục chọn lọc',
           processedCollections: 0,
-          totalCollections: restorePicker.selectedCollections.length,
+          totalCollections: pickerSnapshot.selectedCollections.length,
           processedRecords: 0,
-          totalRecords: restorePicker.selectedCollections.reduce(
-            (sum, key) => sum + (restorePicker.collectionCounts[key] ?? 0),
+          totalRecords: pickerSnapshot.selectedCollections.reduce(
+            (sum, key) => sum + (pickerSnapshot.collectionCounts[key] ?? 0),
             0
           ),
           restoredCount: 0,
           skippedCount: 0,
           stagedSnapshotsCount: 0,
           percent: 2,
-          message: `Đang khởi tạo tiến trình khôi phục "${restorePicker.title}"...`,
+          message: `Đang khởi tạo tiến trình khôi phục "${pickerSnapshot.title}"...`,
+        });
+        requestAnimationFrame(() => {
+          restoreProgressRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
         try {
           const res = await BackupService.restoreFromBackup(
-            restorePicker.rawContent,
+            pickerSnapshot.rawContent,
             userEmail,
-            restorePicker.selectedCollections,
+            pickerSnapshot.selectedCollections,
             {
               ...(migrationMode
                 ? {
                     migrationMode: true,
                     enableMigrationPrompt,
-                    sourceBackupTitle: restorePicker.title,
+                    sourceBackupTitle: pickerSnapshot.title,
                   }
                 : {}),
               onProgress: progress => setRestoreProgress(progress),
@@ -520,9 +532,6 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
               migrationMode ? 'Khôi phục & Kích hoạt đối chiếu User hoàn tất' : 'Khôi phục chọn lọc hoàn tất',
               res.message
             );
-            setRestorePicker(null);
-            setShowGitHubModal(false);
-            setPreviewingGitHubFile(null);
             if (onDataRestored) {
               onDataRestored();
             }
@@ -694,8 +703,8 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                   {CURRENT_SYSTEM_VERSION}
                 </span>
               </div>
-              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Sao lưu đồng bộ toàn bộ {BACKUP_COLLECTIONS.length} phân hệ Firestore, hỗ trợ xuất trừ User và chế độ đối chiếu tài khoản khi chuyển sang dự án Firebase mới.
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Sao lưu đồng bộ toàn bộ {BACKUP_COLLECTIONS.length} phân hệ Firestore.
               </p>
               {latestBackupDate && (
                 <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mt-1.5 flex items-center gap-1.5 tabular-nums">
@@ -831,7 +840,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-slate-900 dark:text-white">
-                  Lịch Tự Động Đẩy Sao Lưu GitHub Lúc 03:00 Sáng Hằng Ngày
+                  Tự động sao lưu GitHub lúc 03:00
                 </span>
                 {pushedGithubToday ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold">
@@ -850,7 +859,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                Hệ thống tự động mã hoá Base64 và đẩy lên GitHub lúc 03:00 sáng (giờ VN) khi có phiên Quản trị hoạt động. Nếu hôm đó chưa tự động đẩy, hệ thống sẽ nhắc Quản trị viên khi truy cập cho tới khi đẩy xong.
+                Tự động mã hoá Base64 và đẩy lên GitHub lúc 03:00 sáng (giờ VN) khi có phiên Quản trị.
               </p>
               {settings?.lastGithubBackupAt && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -929,6 +938,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
 
       {(isRestoring || restoreProgress) && (
         <div
+          ref={restoreProgressRef}
           className={`p-4 sm:p-5 rounded-2xl border shadow-xs space-y-3 ${
             restoreProgress?.phase === 'completed'
               ? 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800'
@@ -1230,7 +1240,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                       </div>
                       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
                         <span>
-                          Công việc: {b.stats?.tasksCount ?? 0} · Chấm công: {b.stats?.attendanceRecordsCount ?? 0} · Cửa hàng EXP: {(b.stats?.storeItemsCount ?? 0) + (b.stats?.storeOrdersCount ?? 0)} · Giới thiệu: {(b.stats?.referralCodesCount ?? 0) + (b.stats?.userReferralLinksCount ?? 0) + (b.stats?.referralTrackingCount ?? 0)} · Tệp phản ánh: {b.stats?.feedbackAttachmentsCount ?? 0} · Thiết bị: {b.stats?.userDevicesCount ?? 0} · Định danh: {b.stats?.verifiedIdentifiersCount ?? 0} · Di trú: {(b.stats?.legacyUserSnapshotsCount ?? 0) + (b.stats?.userMigrationClaimsCount ?? 0)} · BHXH server: {b.stats?.bhxhServerConfigCount ?? 0} · Agent AI server: {b.stats?.aiServerConfigCount ?? 0} · SePay (Cấu hình/Đơn/WH): {b.stats?.sepayServerConfigCount ?? 0}/{b.stats?.paymentOrdersCount ?? 0}/{b.stats?.sepayWebhooksCount ?? 0} · Admin: {b.stats?.adminsCount ?? 0} · Push: {b.stats?.pushSubscriptionsCount ?? 0} · Nhật ký: {b.stats?.auditLogsCount ?? 0}
+                          Công việc: {b.stats?.tasksCount ?? 0} · Chấm công: {b.stats?.attendanceRecordsCount ?? 0} · Cửa hàng EXP: {(b.stats?.storeItemsCount ?? 0) + (b.stats?.storeOrdersCount ?? 0)} · Giới thiệu: {(b.stats?.referralCodesCount ?? 0) + (b.stats?.userReferralLinksCount ?? 0) + (b.stats?.referralTrackingCount ?? 0)} · Dịch bệnh: {b.stats?.epidemicCasesCount ?? 0} · Tệp phản ánh: {b.stats?.feedbackAttachmentsCount ?? 0} · Thiết bị: {b.stats?.userDevicesCount ?? 0} · Định danh: {b.stats?.verifiedIdentifiersCount ?? 0} · Di trú: {(b.stats?.legacyUserSnapshotsCount ?? 0) + (b.stats?.userMigrationClaimsCount ?? 0)} · BHXH/AI server: {b.stats?.bhxhServerConfigCount ?? 0}/{b.stats?.aiServerConfigCount ?? 0} · SePay (Cấu hình/Đơn/WH): {b.stats?.sepayServerConfigCount ?? 0}/{b.stats?.paymentOrdersCount ?? 0}/{b.stats?.sepayWebhooksCount ?? 0} · Truy cập/Online: {(b.stats?.siteStatsCount ?? 0) + (b.stats?.onlinePresenceCount ?? 0)} · Admin: {b.stats?.adminsCount ?? 0} · Push: {b.stats?.pushSubscriptionsCount ?? 0} · Nhật ký: {b.stats?.auditLogsCount ?? 0}
                         </span>
                         <span className="font-semibold text-teal-700 dark:text-teal-400">
                           {b.collectionsIncluded?.length || BACKUP_COLLECTIONS.length} phân hệ
@@ -1723,7 +1733,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
 
               <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200 text-[11px] leading-relaxed space-y-2.5">
                 <p>
-                  Lưu ý: Dữ liệu trùng ID ở các phân hệ đã chọn sẽ được cập nhật theo bản sao lưu này. Nếu đang chuyển sang Firebase mới, hãy dùng nút <strong>&ldquo;Chuyển Firebase mới&rdquo;</strong> để không ghi đè UID xác thực và kích hoạt đối chiếu người dùng khi đăng nhập lại.
+                  Bản ghi trùng ID sẽ được cập nhật. Nếu chuyển Firebase mới, hãy chọn <strong>&ldquo;Chuyển Firebase mới&rdquo;</strong> để giữ nguyên UID đăng nhập.
                 </p>
                 <label className="flex items-center gap-2 font-semibold cursor-pointer select-none">
                   <input
@@ -1733,7 +1743,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                     className="w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
                   />
                   <span>
-                    Kích hoạt nhắc User đăng nhập kiểm tra &amp; xác nhận lại dữ liệu sau chuyển Firebase
+                    Nhắc User kiểm tra &amp; xác nhận hồ sơ sau khi chuyển Firebase
                   </span>
                 </label>
               </div>
